@@ -172,7 +172,7 @@ export async function SaleListPage({ searchParams }: { searchParams: PlatformSea
               <Td>
                 <Link
                   href={`/dashboard/platform/sales/${sale.id}${q}`}
-                  className="inline-flex min-h-6 items-center font-mono text-[12px] font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring max-sm:min-h-10"
+                  className="inline-flex min-h-6 items-center font-mono text-[12px] font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring max-sm:min-h-11"
                 >
                   {shortRef(sale.receiptNumber)}
                 </Link>
