@@ -190,7 +190,7 @@ export function RequiredProxy({ value, disabled, onInvalid }: { value: string; d
       value={value}
       onChange={() => {}}
       onInvalid={onInvalid}
-      className="pointer-events-none absolute h-px w-px opacity-0"
+      className="pointer-events-none absolute h-px w-px text-base opacity-0"
     />
   );
 }
