@@ -289,7 +289,7 @@ export function Td({
 }: React.TdHTMLAttributes<HTMLTableCellElement> & { align?: "left" | "right"; priority?: 1 | 2 | 3 }) {
   return (
     <td
-      className={cn("h-9 px-3 py-2 align-middle first:pl-4 last:pr-4", align === "right" && "text-right font-mono tabular-nums", PRIORITY[priority], className)}
+      className={cn("h-9 px-3 py-2 align-middle first:pl-4 last:pr-4 max-sm:h-11", align === "right" && "text-right font-mono tabular-nums", PRIORITY[priority], className)}
       {...props}
     />
   );
