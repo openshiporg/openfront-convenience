@@ -3,6 +3,7 @@ import Link from "next/link";
 import { PlatformListShell } from "../../components/PlatformListShell";
 import { StatusText, Td, Th, Tr, statusLabel } from "../../components/cv-ui";
 import { BareTable } from "../../reconciliation/ledger-ui";
+import { shortRef } from "../../lib/labels";
 import { loadPlatformList } from "../../lib/list-query";
 import type { PlatformSearch } from "../../lib/projection";
 import { formatWhen, getPlatformScope, scopeQuery } from "../../lib/scope";
@@ -72,7 +73,7 @@ export async function CustomerListPage({ searchParams }: { searchParams: Platfor
                 </Link>
               </Td>
               <Td><StatusText status={account.status} /></Td>
-              <Td priority={2} className="font-mono text-[12px] text-muted-foreground">{account.accountNumber}</Td>
+              <Td priority={2} className="font-mono text-[12px] text-muted-foreground">{shortRef(account.accountNumber)}</Td>
               <Td priority={3} className="text-muted-foreground">{account.tier ? statusLabel(account.tier) : "—"}</Td>
               <Td priority={3} className="text-muted-foreground [overflow-wrap:anywhere]">{account.email || account.phone || "—"}</Td>
               <Td priority={2} className="whitespace-nowrap text-muted-foreground">

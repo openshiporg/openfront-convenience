@@ -242,8 +242,8 @@ export async function LoyaltyPage({ searchParams }: { searchParams: PlatformSear
                     action={path}
                     keep={{ businessId: projection.businessId, storeId: projection.storeId }}
                     name="loyaltyAccountSearch"
-                    label="Account number"
-                    placeholder="Full account number"
+                    label="Member number"
+                    placeholder="Member 7BC41D"
                     defaultValue={state.loyaltyAccountSearch}
                     submit="Find"
                     empty={state.loyaltyAccountSearch && !controls.loyaltyAccountLookup?.length ? "No account with that number" : false}

@@ -174,7 +174,7 @@ export async function SaleDetailPage({ params, searchParams }: { params: Promise
               </Link>
             ) : "—"],
             ["Customer", sale.customer ? sale.customer.name : "Walk-in"],
-            ["Loyalty", sale.loyaltyAccount ? <span className="font-mono text-[12px]">{sale.loyaltyAccount.accountNumber}</span> : "None"],
+            ["Loyalty", sale.loyaltyAccount ? <span className="font-mono text-[12px]">{shortRef(sale.loyaltyAccount.accountNumber)}</span> : "None"],
             ["Source", statusLabel(sale.source)],
             ["Completed", formatWhen(sale.completedAt, scope.timezone)],
             ["Voided", sale.voidedAt ? formatWhen(sale.voidedAt, scope.timezone) : "No"],

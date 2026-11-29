@@ -9,6 +9,7 @@ const REFERENCE_WORDS: Record<string, string> = {
   WEB: "Order",
   REF: "Refund",
   RET: "Return",
+  LOY: "Member",
 };
 
 /** "CART-c11b2d04-544b-…" → "Basket C11B2D"; short, human-readable codes pass through. */

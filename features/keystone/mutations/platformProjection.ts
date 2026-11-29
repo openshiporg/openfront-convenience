@@ -15,7 +15,7 @@ import { normalizeInventoryCountSearch } from "../lib/inventoryCountSearch";
 import { normalizeInventoryLocationSearch } from "../lib/inventoryLocationSearch";
 import { normalizeInventoryVariantSearch } from "../lib/inventoryVariantSearch";
 import { normalizeInventoryTransferSearch } from "../lib/inventoryTransferSearch";
-import { normalizeLoyaltyAccountSearch } from "../lib/loyaltyAccountSearch";
+import { loyaltyAccountNumberFilter, normalizeLoyaltyAccountSearch } from "../lib/loyaltyAccountSearch";
 import { normalizeFoodserviceRecipeSearch } from "../lib/foodserviceRecipeSearch";
 import { normalizeFoodserviceSkuSearch } from "../lib/foodserviceSkuSearch";
 import { normalizeFoodserviceLocationCodeSearch } from "../lib/foodserviceLocationCodeSearch";
@@ -1383,7 +1383,7 @@ export async function conveniencePlatformProjection(
     }));
     controls.loyaltyAccounts = loyaltyAccounts.map((entry) => ({
       id: entry.id,
-      label: entry.accountNumber,
+      label: shortRef(entry.accountNumber),
       detail: `${entry.pointsBalance ?? 0} points`,
     }));
     controls.offlineDevices = offlineDevices.map((entry) => ({
@@ -2869,7 +2869,7 @@ export async function conveniencePlatformProjection(
               where: {
                 businessId,
                 status: "active",
-                accountNumber: { equals: loyaltyAccountSearch },
+                accountNumber: loyaltyAccountNumberFilter(loyaltyAccountSearch),
               },
               select: {
                 id: true,
@@ -2884,7 +2884,7 @@ export async function conveniencePlatformProjection(
       ]);
     controls.loyaltyAccounts = accounts.map((entry) => ({
       id: entry.id,
-      label: entry.accountNumber,
+      label: shortRef(entry.accountNumber),
       detail: `${entry.pointsBalance ?? 0} points`,
     }));
     controls.loyaltyAccountLookup =
@@ -2892,7 +2892,7 @@ export async function conveniencePlatformProjection(
         ? [
             {
               id: accountSearchRecords[0].id,
-              label: accountSearchRecords[0].accountNumber,
+              label: shortRef(accountSearchRecords[0].accountNumber),
               detail: `${accountSearchRecords[0].tier} · ${accountSearchRecords[0].pointsBalance ?? 0} points`,
             },
           ]
@@ -2913,7 +2913,7 @@ export async function conveniencePlatformProjection(
     ];
     rows = entries.map((entry) => ({
       id: entry.id,
-      title: entry.account?.accountNumber ?? "Loyalty entry",
+      title: entry.account ? shortRef(entry.account.accountNumber) : "Loyalty entry",
       detail: entry.description,
       status: entry.type,
       metric: `${entry.pointsDelta > 0 ? "+" : ""}${entry.pointsDelta} points`,

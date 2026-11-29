@@ -58,7 +58,7 @@ export async function CustomerDetailPage({ params, searchParams }: { params: Pro
       sectionHref={`/dashboard/platform/customers${q}`}
       title={name}
       status={account.status}
-      meta={[account.accountNumber, account.email, account.phone].filter(Boolean).join(" · ")}
+      meta={[shortRef(account.accountNumber), account.email, account.phone].filter(Boolean).join(" · ")}
       notice={searchValue(search, "notice")}
       error={searchValue(search, "error")}
       aside={
