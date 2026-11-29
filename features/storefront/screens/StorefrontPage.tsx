@@ -10,10 +10,8 @@ import { getPublicStorefrontProjection } from "../lib/public-storefront";
 export async function generateMetadata(): Promise<Metadata> {
   const projection = await getPublicStorefrontProjection();
   if (projection.state === "published" && projection.identity) {
-    return {
-      title: projection.identity.name,
-      description: projection.identity.tagline || undefined,
-    };
+    // No tagline: leave the key out so the site description still applies.
+    return { title: projection.identity.name, ...(projection.identity.tagline ? { description: projection.identity.tagline } : {}) };
   }
   return { title: "Coming soon" };
 }

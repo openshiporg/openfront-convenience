@@ -31,7 +31,7 @@ export async function productMetadata({ params }: { params: Promise<{ productId:
 type Search = Promise<{ q?: string; category?: string; page?: string; error?: string; from?: string; email?: string; token?: string; sent?: string; reset?: string }>;
 // Error codes map to fixed text; the query string is never rendered.
 const errorMessages: Record<string, string> = {
-  basket: "Basket could not be updated",
+  basket: "Cart could not be updated",
   signup: "Account could not be created",
   exists: "An account with this email already exists.",
   unavailable: "Sign in is unavailable right now. Try again in a moment.",
@@ -325,7 +325,7 @@ export async function BasketPage({ searchParams }: { searchParams: Search }) {
         <Alert message={errorMessage(search.error)} />
         {lines.length && current ? (
           <div className="sf-checkout">
-            <section aria-label="Basket items">
+            <section aria-label="Cart items">
               <ul className="sf-blines">
                 {lines.map((line) => (
                   <BasketLine key={line.id} line={line} product={productFor(line.titleSnapshot)} currency={current.currencyCode} />
@@ -353,7 +353,7 @@ export async function BasketPage({ searchParams }: { searchParams: Search }) {
         ) : (
           <div className="sf-emptycard">
             <ShoppingBag aria-hidden="true" className="sf-emptycard__icon" />
-            <p>Your basket is empty</p>
+            <p>Your cart is empty</p>
             <Link href="/shop" className="sf-btn">
               Start shopping
             </Link>
@@ -523,7 +523,7 @@ export async function AccountPage() {
                         <span className="sf-dot" data-tone={account.status === "active" ? "ok" : "warn"} aria-hidden="true" />
                         {account.status === "active" ? "Active" : "Paused"}
                       </span>
-                      <span className="sf-muted sf-num">{account.accountNumber}</span>
+                      <span className="sf-muted sf-num">{shortRef(account.accountNumber)}</span>
                     </div>
                     <p className="sf-reward__balance">
                       <span className="sf-figure sf-num">{account.pointsBalance ?? 0}</span> points

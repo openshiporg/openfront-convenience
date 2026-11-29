@@ -141,7 +141,7 @@ async function basketProof() {
 /** Starts the Stripe payment for the shopper's basket; the amount is computed on the server. */
 export async function startPickupPayment(): Promise<{ ok: true; payment: PickupPayment } | { ok: false; message: string }> {
   const proof = await basketProof();
-  if (!proof) return { ok: false, message: "Your basket is empty" };
+  if (!proof) return { ok: false, message: "Your cart is empty" };
   const result = await keystoneClient<{ startStorefrontPickupPayment: PickupPayment }>(`mutation Start($input: StorefrontPickupInput!) { startStorefrontPickupPayment(input: $input) }`, { input: proof });
   if (!result.success) return { ok: false, message: result.error || "Payment could not be started" };
   return { ok: true, payment: result.data.startStorefrontPickupPayment };
@@ -149,7 +149,7 @@ export async function startPickupPayment(): Promise<{ ok: true; payment: PickupP
 /** Saves the optional "Email for receipt" on the shopper's basket. It creates and links no account. */
 export async function saveReceiptEmail(email: string): Promise<{ ok: true } | { ok: false; message: string }> {
   const proof = await basketProof();
-  if (!proof) return { ok: false, message: "Your basket is empty" };
+  if (!proof) return { ok: false, message: "Your cart is empty" };
   const result = await keystoneClient<{ setStorefrontReceiptEmail: { ok: boolean } }>(`mutation Receipt($input: StorefrontReceiptEmailInput!) { setStorefrontReceiptEmail(input: $input) }`, { input: { ...proof, email } });
   if (!result.success) return { ok: false, message: result.error || "Enter a valid email address" };
   return { ok: true };
@@ -157,7 +157,7 @@ export async function saveReceiptEmail(email: string): Promise<{ ok: true } | { 
 /** Confirms the payment with the provider and posts the order. Safe to call again. */
 export async function settlePickup(): Promise<{ state: "paid" | "processing" | "unpaid" | "error"; message?: string }> {
   const proof = await basketProof();
-  if (!proof) return { state: "error", message: "Your basket is empty" };
+  if (!proof) return { state: "error", message: "Your cart is empty" };
   const result = await keystoneClient<{ settleStorefrontPickup: { state: "paid" | "processing" | "unpaid" } }>(`mutation Settle($input: StorefrontPickupInput!) { settleStorefrontPickup(input: $input) }`, { input: proof });
   if (!result.success) return { state: "error", message: result.error || "Payment could not be confirmed" };
   if (result.data.settleStorefrontPickup.state === "paid") revalidatePath("/account");

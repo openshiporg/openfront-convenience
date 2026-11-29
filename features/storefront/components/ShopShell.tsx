@@ -156,7 +156,7 @@ export async function ShopShell({
               </Link>
             )}
             {onlinePickup ? (
-              <Link href="/basket" className="sf-iconbtn sf-bag" aria-label={`Basket, ${bagCount} ${bagCount === 1 ? "item" : "items"}`}>
+              <Link href="/basket" className="sf-iconbtn sf-bag" aria-label={`Cart, ${bagCount} ${bagCount === 1 ? "item" : "items"}`}>
                 <ShoppingBag aria-hidden="true" className="sf-icon" />
                 {bagCount ? <span className="sf-bag__count sf-num">{bagCount}</span> : null}
               </Link>
@@ -164,7 +164,7 @@ export async function ShopShell({
           </div>
           <div className="sf-top__phone">
             {onlinePickup ? (
-              <Link href="/basket" className="sf-iconbtn sf-bag" aria-label={`Basket, ${bagCount} ${bagCount === 1 ? "item" : "items"}`}>
+              <Link href="/basket" className="sf-iconbtn sf-bag" aria-label={`Cart, ${bagCount} ${bagCount === 1 ? "item" : "items"}`}>
                 <ShoppingBag aria-hidden="true" className="sf-icon" />
                 {bagCount ? <span className="sf-bag__count sf-num">{bagCount}</span> : null}
               </Link>

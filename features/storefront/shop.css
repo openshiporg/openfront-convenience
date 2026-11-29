@@ -164,8 +164,9 @@
 }
 .sf-cats {
   display: flex;
-  align-items: stretch;
-  gap: clamp(16px, 2.2vw, 34px);
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: clamp(16px, 2.2vw, 34px);
   height: 100%;
   min-width: 0;
   overflow: hidden;
@@ -174,6 +175,8 @@
   position: relative;
   display: flex;
   align-items: center;
+  /* Full row height: a link that wraps lands below the row and is clipped whole. */
+  height: 100%;
   font-weight: 500;
   font-size: 0.95rem;
   white-space: nowrap;
@@ -1119,6 +1122,10 @@ a.sf-ctl:hover {
   object-fit: contain;
   border-radius: var(--sf-r-lg);
   background: var(--sf-tile);
+}
+/* Photos sit on white; multiply turns that white into the tile colour, so a wide photo has no white band. */
+img.sf-product__photo {
+  mix-blend-mode: multiply;
 }
 .sf-product__photo.sf-product__photo--none {
   display: grid;

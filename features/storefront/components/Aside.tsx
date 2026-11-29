@@ -37,7 +37,7 @@ export function CheckoutDock({ basket }: { basket: Basket | null }) {
   if (!basket?.lines.length) return null;
   const count = itemTotal(basket);
   return (
-    <aside className="sf-dock" aria-label="Basket">
+    <aside className="sf-dock" aria-label="Cart">
       <span className="sf-dock__count">
         <span className="sf-num">{count}</span> {count === 1 ? "Item" : "Items"}
       </span>
@@ -71,7 +71,7 @@ export function SidePanel({ basket, onlinePickup, location }: { basket: Basket |
                   <span className="sf-cartlines__each sf-num">
                     {Number(line.quantity)} × {money(line.unitPriceCents, basket.currencyCode)}
                   </span>
-                  <span className="sf-cartlines__total sf-num">{money(line.totalCents, basket.currencyCode)}</span>
+                  <span className="sf-cartlines__total sf-num">{money(line.subtotalCents ?? line.totalCents, basket.currencyCode)}</span>
                 </li>
               ))}
             </ul>
@@ -90,7 +90,7 @@ export function SidePanel({ basket, onlinePickup, location }: { basket: Basket |
             </div>
           </>
         ) : (
-          <p className="sf-panelr__empty">Your basket is empty. Add items with +.</p>
+          <p className="sf-panelr__empty">Your cart is empty. Add items with +.</p>
         )}
       </aside>
     );
