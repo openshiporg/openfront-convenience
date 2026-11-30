@@ -18,7 +18,8 @@ const roleRelationshipHooks = requiredRelationshipHooks("business");
 export const Role = list({
   // Delete is tenant-scoped to role managers (E-commerce parity) and refused
   // while any employee still holds the role (validateDelete below).
-  access: tenantAccess("canManageRoles", "canManageRoles", { delete: true }),
+  // Staff who can read people see which role each person holds; only role managers change roles.
+  access: tenantAccess("canReadPeople", "canManageRoles", { delete: true }),
   hooks: {
     ...roleRelationshipHooks,
     async validateInput(args) {
