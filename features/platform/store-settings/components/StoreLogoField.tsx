@@ -47,7 +47,7 @@ export function StoreLogoField({ initialIcon, initialColor }: { initialIcon: str
               />
             </SelectPrimitive.Trigger>
             <SelectContent className="border-border dark:border-blue-700">
-              {LOGO_ICONS.map((icon) => (
+              {LOGO_ICONS.map((icon, index) => (
                 <SelectItem key={icon.id} value={icon.id}>
                   <span className="flex items-center gap-3">
                     <div
@@ -57,7 +57,7 @@ export function StoreLogoField({ initialIcon, initialColor }: { initialIcon: str
                     />
                     <span>
                       <span className="block font-medium text-gray-900 dark:text-gray-100">
-                        {icon.name}
+                        {`Mark ${index + 1}`}
                       </span>
                     </span>
                   </span>
