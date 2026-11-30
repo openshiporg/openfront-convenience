@@ -4,7 +4,7 @@ import { getServerGraphQLTarget } from "@/features/dashboard/lib/getBaseUrl";
 import { GraphQLClient } from 'graphql-request';
 import { safeErrorSummary, sanitizeDashboardRedirect } from './lib/security';
 import { isDashboardRoute, publicSignUpsAllowed } from './lib/authFlow';
-import { canOpenPlatformPath } from './lib/sidebarAccess';
+import { canOpenPlatformPath, canSeeModels } from './lib/sidebarAccess';
 
 const basePath = "/dashboard";
 
@@ -136,6 +136,12 @@ export async function handleDashboardRoutes(
   // Check role permissions
   if (user && !isNoAccessRoute && !user.role?.canAccessDashboard) {
     return NextResponse.redirect(new URL(`${basePath}/no-access`, request.url));
+  }
+
+  // The raw model lists (/dashboard/users, /dashboard/sales, ...) are for set-up roles only, the same rule as the sidebar; your own profile stays open.
+  const modelPath = new RegExp('^' + basePath + '/(?!platform(/|$)|no-access|not-found)[^/]+');
+  if (user && modelPath.test(pathname) && !canSeeModels(user) && pathname !== basePath + "/users/" + user.id) {
+    return NextResponse.rewrite(new URL(basePath + '/not-found-404', request.url));
   }
 
   // A platform page the role holds none of the permissions for is a 404, the same as a link the sidebar hides.
