@@ -50,7 +50,8 @@ function PayForm({ total, defaultEmail, onPaid }: { total: string; defaultEmail:
         <span>Email for receipt</span>
         <input name="receiptEmail" type="email" autoComplete="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} />
       </label>
-      <PaymentElement />
+      {/* No Link sign-up box: it grew under the card fields on desktop and pushed Pay out from under the click. */}
+      <PaymentElement options={{ wallets: { link: "never" } }} />
       {message ? <p role="alert" className="sf-alert"><span className="sf-dot" data-tone="danger" aria-hidden="true" />{message}</p> : null}
       <button className="sf-btn sf-btn--wide sf-btn--big" disabled={busy || !stripe}>{busy ? "Processing…" : `Pay ${total}`}</button>
     </form>
