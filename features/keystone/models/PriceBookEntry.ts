@@ -37,7 +37,9 @@ export const PriceBookEntry = list({
             entry.variantId ? context.db.ProductVariant.findOne({ where: { id: entry.variantId } }) : null,
             entry.priceBookId ? context.db.PriceBook.findOne({ where: { id: entry.priceBookId } }) : null,
           ]);
-          const itemName = (variant as { title?: string; sku?: string } | null)?.title || (variant as { sku?: string } | null)?.sku || "Price";
+          const v = variant as { title?: string; sku?: string; productId?: string | null } | null;
+          const product = v?.productId ? ((await context.db.Product.findOne({ where: { id: v.productId } })) as { title?: string } | null) : null;
+          const itemName = [product?.title, v?.title || v?.sku].filter(Boolean).join(", ") || "Price";
           const bookName = (book as { name?: string } | null)?.name;
           return bookName ? itemName + " · " + bookName : itemName;
         },
