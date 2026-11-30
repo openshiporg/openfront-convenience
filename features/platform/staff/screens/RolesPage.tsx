@@ -120,7 +120,8 @@ export async function RoleDetailPage({ params, searchParams }: { params: Promise
   const box = (key: string, label: string) => {
     const checked = Boolean(role[key]);
     return grantable(key) ? (
-      <input type="checkbox" name={key} defaultChecked={checked} aria-label={label} className={boxClass} />
+      // On a phone the 20px box sits in a 44px tap area.
+      <label className="inline-flex items-center justify-center max-sm:size-11"><input type="checkbox" name={key} defaultChecked={checked} aria-label={label} className={boxClass} /></label>
     ) : (
       <>
         <input type="checkbox" checked={checked} disabled aria-label={`${label} (your role can't grant this)`} className={boxClass} readOnly />

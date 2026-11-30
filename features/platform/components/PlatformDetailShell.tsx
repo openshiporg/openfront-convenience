@@ -37,7 +37,7 @@ export function PlatformDetailShell({
   const titleState = state ?? (status ? { tone: statusTone(status), label: statusLabel(status) } : null);
   const header = (
     <div className="min-w-0 space-y-2">
-      <Link href={sectionHref} className="inline-flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+      <Link href={sectionHref} className="inline-flex min-h-8 max-sm:min-h-11 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft aria-hidden="true" className="size-4" />
         {section}
       </Link>

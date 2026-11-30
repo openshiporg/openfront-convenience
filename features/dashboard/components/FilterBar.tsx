@@ -112,7 +112,7 @@ export function FilterBar({ list, selectedFields = new Set() }: FilterBarProps) 
             <Button
               variant="outline"
               size="icon"
-              className="lg:px-4 lg:py-2 lg:w-auto rounded-lg"
+              className="max-sm:size-11 lg:px-4 lg:py-2 lg:w-auto rounded-lg"
             >
               <SlidersHorizontal className="stroke-muted-foreground" />
               <span className="hidden lg:inline">Filter</span>
@@ -123,7 +123,7 @@ export function FilterBar({ list, selectedFields = new Set() }: FilterBarProps) 
             <Button
               variant="outline"
               size="icon"
-              className="lg:px-4 lg:py-2 lg:w-auto rounded-lg"
+              className="max-sm:size-11 lg:px-4 lg:py-2 lg:w-auto rounded-lg"
             >
               <ArrowUpDown className="stroke-muted-foreground" />
               <span className="hidden lg:inline">Sort</span>
@@ -134,7 +134,7 @@ export function FilterBar({ list, selectedFields = new Set() }: FilterBarProps) 
             <Button
               variant="outline"
               size="icon"
-              className="lg:px-4 lg:py-2 lg:w-auto rounded-lg"
+              className="max-sm:size-11 lg:px-4 lg:py-2 lg:w-auto rounded-lg"
             >
               <Columns3 className="stroke-muted-foreground" />
               <span className="hidden lg:inline">Display</span>
