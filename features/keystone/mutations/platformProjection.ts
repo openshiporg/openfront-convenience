@@ -137,7 +137,8 @@ const surfacePermissions: Record<PlatformSurface, readonly PermissionKey[]> = {
     "canReadPeople",
   ],
   loyalty: ["canReadLoyalty", "canReadPeople"],
-  payments: ["canReadPayments", "canReadIntegrations", "canReadPeople"],
+  // Payment providers are part of Payments; only the webhook log below also needs Integrations.
+  payments: ["canReadPayments", "canReadPeople"],
   lottery: ["canReadLottery", "canReadCash", "canReadPeople"],
   money_services: ["canReadMoneyServices", "canReadCash", "canReadPeople"],
   reconciliation: ["canReadReporting", "canReadCash", "canReadPeople"],
@@ -2962,7 +2963,9 @@ export async function conveniencePlatformProjection(
           orderBy: { periodEndedAt: "desc" },
           take: limit,
         }),
-        context.prisma.webhookEvent.findMany({
+        !canAccessStore(session, businessId, storeId ?? "", "canReadIntegrations")
+          ? Promise.resolve([])
+          : context.prisma.webhookEvent.findMany({
           where: { businessId },
           select: {
             id: true,

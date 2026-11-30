@@ -54,7 +54,7 @@ const platformPagePermissions: Record<string, string[]> = {
   'restricted-sales': ['canReadCompliance', 'canReadSales', 'canReadCatalog', 'canReadPeople'],
   lottery: ['canReadLottery', 'canReadCash', 'canReadPeople'],
   'money-services': ['canReadMoneyServices', 'canReadCash', 'canReadPeople'],
-  payments: ['canReadPayments', 'canReadIntegrations', 'canReadPeople'],
+  payments: ['canReadPayments', 'canReadPeople'],
   customers: ['canReadLoyalty'],
   loyalty: ['canReadLoyalty', 'canReadPeople'],
   reports: ['canReadReporting'],
