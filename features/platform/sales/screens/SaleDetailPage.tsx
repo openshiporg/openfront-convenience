@@ -173,7 +173,8 @@ export async function SaleDetailPage({ params, searchParams }: { params: Promise
                 {sale.registerSession.register?.name ?? "Till"} · <span className="font-mono text-[12px]">{shortRef(sale.registerSession.sessionNumber)}</span>
               </Link>
             ) : "—"],
-            ["Customer", sale.customer ? sale.customer.name : "Walk-in"],
+            // A customer this role may not read comes back empty; only a till sale with no member is a walk-in.
+            ["Customer", sale.customer ? sale.customer.name : sale.loyaltyAccount ? "Loyalty member" : sale.source === "pos" ? "Walk-in" : "Online customer"],
             ["Loyalty", sale.loyaltyAccount ? <span className="font-mono text-[12px]">{shortRef(sale.loyaltyAccount.accountNumber)}</span> : "None"],
             ["Source", statusLabel(sale.source)],
             ["Completed", formatWhen(sale.completedAt, scope.timezone)],
