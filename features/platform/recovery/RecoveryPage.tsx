@@ -89,8 +89,8 @@ export async function RecoveryPage({ searchParams }: { searchParams: PlatformSea
                       <TextField label="Batch number" name="batchNumber" required />
                       <TextField label="Sequence" name="sequence" type="number" min="1" step="1" required />
                       <EnumField label="Operation" name="operationType" values={[{ value: "createPosCart", label: "Create POS cart" }, { value: "addPosCartLine", label: "Add POS line" }, { value: "applyPromotionToCart", label: "Apply promotion" }, { value: "completePosSale", label: "Complete POS sale" }, { value: "recordCashMovement", label: "Record cash movement" }]} />
-                      <TextField label="Operation idempotency key" name="operationIdempotencyKey" required />
-                      <TextField label="Operation payload (JSON object)" name="payload" placeholder='{"cartId":"…","barcode":"…","quantity":"1"}' required />
+                      <TextField label="Operation ID (from the register)" name="operationIdempotencyKey" required />
+                      <TextField label="Operation details (copied from the register)" name="payload" placeholder="Paste the details the register saved" required />
                     </FormGrid>
                   </ActionPanel>
                 </PanelGrid>
