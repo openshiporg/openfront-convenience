@@ -651,12 +651,12 @@ async function sendOrderConfirmationEmail(order) {
     const info = await transport2().sendMail({
       to: order.to,
       from: process.env.SMTP_FROM,
-      subject: `Your pickup order ${order.orderNumber} at ${order.storeName}`,
+      subject: `Your pickup order ${orderCode(order.orderNumber)} at ${order.storeName}`,
       html: emailLayout({
         storeName: order.storeName,
-        preheader: `Order ${order.orderNumber}`,
+        preheader: `Order ${orderCode(order.orderNumber)}`,
         title: "Your order is placed",
-        body: `${emailParagraph(`Thanks ${escapeHtml(order.name)}. Order <strong>${escapeHtml(order.orderNumber)}</strong> at ${escapeHtml(order.storeName)}. Show this number at the counter when you pick it up.`)}
+        body: `${emailParagraph(`Thanks ${escapeHtml(order.name)}. Order <strong>${escapeHtml(orderCode(order.orderNumber))}</strong> at ${escapeHtml(order.storeName)}. Show this number at the counter when you pick it up.`)}
 ${emailItems(order.lines.map((line) => ({ title: line.title, quantity: line.quantity, amount: line.total })))}
 ${emailTotals([{ label: "Paid", value: order.total }])}
 ${emailButton("View your receipt", order.link)}`
@@ -666,6 +666,10 @@ ${emailButton("View your receipt", order.link)}`
   } catch (error) {
     return { sent: false, error: error instanceof Error ? error.message : "send_failed" };
   }
+}
+function orderCode(receiptNumber) {
+  const match = /^[A-Z]+-([0-9a-f]{6})[0-9a-f]{2}-[0-9a-f-]{20,}$/i.exec(receiptNumber.trim());
+  return match ? match[1].toUpperCase() : receiptNumber;
 }
 var import_nodemailer2;
 var init_orderMail = __esm({
@@ -1404,7 +1408,7 @@ function centsField({
       ...allowNegative ? {} : { min: 0 }
     },
     ui: {
-      description: description ?? "Amount in integer minor currency units (cents)"
+      description: description ?? "In cents: 350 means $3.50."
     }
   });
 }
@@ -4960,14 +4964,31 @@ var PriceBookEntry = (0, import_core56.list)({
     }
   },
   ui: {
-    labelField: "lookupKey",
+    labelField: "label",
     listView: { initialColumns: ["variant", "priceBook", "amountCents", "status", "startsAt"] }
   },
   fields: {
     business: businessField(),
     priceBook: (0, import_fields58.relationship)({ ref: "PriceBook.entries" }),
     variant: (0, import_fields58.relationship)({ ref: "ProductVariant.priceEntries" }),
-    lookupKey: (0, import_fields58.text)({ isIndexed: "unique", validation: { isRequired: true } }),
+    // What staff see as the entry's title: the item and its price book, not the internal lookup key.
+    label: (0, import_fields58.virtual)({
+      field: import_core56.graphql.field({
+        type: import_core56.graphql.String,
+        async resolve(item, _args, context) {
+          const entry = item;
+          const [variant, book] = await Promise.all([
+            entry.variantId ? context.db.ProductVariant.findOne({ where: { id: entry.variantId } }) : null,
+            entry.priceBookId ? context.db.PriceBook.findOne({ where: { id: entry.priceBookId } }) : null
+          ]);
+          const itemName = variant?.title || variant?.sku || "Price";
+          const bookName = book?.name;
+          return bookName ? itemName + " \xB7 " + bookName : itemName;
+        }
+      }),
+      ui: { itemView: { fieldMode: "hidden" } }
+    }),
+    lookupKey: (0, import_fields58.text)({ isIndexed: "unique", validation: { isRequired: true }, ui: { description: "Internal key used by the register to find this price." } }),
     amountCents: centsField(),
     minQuantity: quantityField({ defaultValue: "1.0000", min: "0.0001" }),
     maxQuantity: quantityField({ required: false, min: "0.0001" }),
@@ -5933,7 +5954,8 @@ var roleRelationshipHooks = requiredRelationshipHooks("business");
 var Role = (0, import_core78.list)({
   // Delete is tenant-scoped to role managers (E-commerce parity) and refused
   // while any employee still holds the role (validateDelete below).
-  access: tenantAccess("canManageRoles", "canManageRoles", { delete: true }),
+  // Staff who can read people see which role each person holds; only role managers change roles.
+  access: tenantAccess("canReadPeople", "canManageRoles", { delete: true }),
   hooks: {
     ...roleRelationshipHooks,
     async validateInput(args) {
@@ -22483,6 +22505,10 @@ function normalizeLoyaltyAccountSearch(value) {
   }
   return query;
 }
+function loyaltyAccountNumberFilter(query) {
+  const short = /^(?:member\s+|loy[-\s]?)?([0-9a-f]{6})$/i.exec(query);
+  return short ? { startsWith: `LOY-${short[1]}`, mode: "insensitive" } : { equals: query };
+}
 
 // features/keystone/lib/foodserviceRecipeSearch.ts
 var FOODSERVICE_RECIPE_SEARCH_MAX_LENGTH = 80;
@@ -22660,7 +22686,8 @@ var REFERENCE_WORDS = {
   RCPT: "Receipt",
   WEB: "Order",
   REF: "Refund",
-  RET: "Return"
+  RET: "Return",
+  LOY: "Member"
 };
 function shortRef(code2) {
   const value = (code2 ?? "").trim();
@@ -22769,7 +22796,8 @@ var surfacePermissions = {
     "canReadPeople"
   ],
   loyalty: ["canReadLoyalty", "canReadPeople"],
-  payments: ["canReadPayments", "canReadIntegrations", "canReadPeople"],
+  // Payment providers are part of Payments; only the webhook log below also needs Integrations.
+  payments: ["canReadPayments", "canReadPeople"],
   lottery: ["canReadLottery", "canReadCash", "canReadPeople"],
   money_services: ["canReadMoneyServices", "canReadCash", "canReadPeople"],
   reconciliation: ["canReadReporting", "canReadCash", "canReadPeople"],
@@ -23778,7 +23806,7 @@ async function conveniencePlatformProjection(_root, args, context) {
     }));
     controls.loyaltyAccounts = loyaltyAccounts.map((entry) => ({
       id: entry.id,
-      label: entry.accountNumber,
+      label: shortRef(entry.accountNumber),
       detail: `${entry.pointsBalance ?? 0} points`
     }));
     controls.offlineDevices = offlineDevices.map((entry) => ({
@@ -25101,7 +25129,7 @@ async function conveniencePlatformProjection(_root, args, context) {
         where: {
           businessId,
           status: "active",
-          accountNumber: { equals: loyaltyAccountSearch }
+          accountNumber: loyaltyAccountNumberFilter(loyaltyAccountSearch)
         },
         select: {
           id: true,
@@ -25115,13 +25143,13 @@ async function conveniencePlatformProjection(_root, args, context) {
     ]);
     controls.loyaltyAccounts = accounts.map((entry) => ({
       id: entry.id,
-      label: entry.accountNumber,
+      label: shortRef(entry.accountNumber),
       detail: `${entry.pointsBalance ?? 0} points`
     }));
     controls.loyaltyAccountLookup = accountSearchRecords.length === 1 ? [
       {
         id: accountSearchRecords[0].id,
-        label: accountSearchRecords[0].accountNumber,
+        label: shortRef(accountSearchRecords[0].accountNumber),
         detail: `${accountSearchRecords[0].tier} \xB7 ${accountSearchRecords[0].pointsBalance ?? 0} points`
       }
     ] : [];
@@ -25141,7 +25169,7 @@ async function conveniencePlatformProjection(_root, args, context) {
     ];
     rows = entries.map((entry) => ({
       id: entry.id,
-      title: entry.account?.accountNumber ?? "Loyalty entry",
+      title: entry.account ? shortRef(entry.account.accountNumber) : "Loyalty entry",
       detail: entry.description,
       status: entry.type,
       metric: `${entry.pointsDelta > 0 ? "+" : ""}${entry.pointsDelta} points`,
@@ -25188,7 +25216,7 @@ async function conveniencePlatformProjection(_root, args, context) {
         orderBy: { periodEndedAt: "desc" },
         take: limit
       }),
-      context.prisma.webhookEvent.findMany({
+      !canAccessStore(session, businessId, storeId ?? "", "canReadIntegrations") ? Promise.resolve([]) : context.prisma.webhookEvent.findMany({
         where: { businessId },
         select: {
           id: true,
@@ -29466,11 +29494,11 @@ async function redirectToInit(_root, _args, context) {
 var redirectToInit_default = redirectToInit;
 
 // features/keystone/mutations/index.ts
-var graphql2 = String.raw;
+var graphql3 = String.raw;
 function extendGraphqlSchema(baseSchema) {
   return (0, import_schema.mergeSchemas)({
     schemas: [baseSchema],
-    typeDefs: graphql2`
+    typeDefs: graphql3`
       type Query {
         storefrontCatalog(search: String, category: String, page: Int, productId: ID): JSON!
         storefrontBasket(cartId: ID!, token: String!): JSON
@@ -31249,7 +31277,7 @@ function s3ForcePathStyle(endpoint2) {
 }
 
 // features/keystone/database-url.ts
-var POOL_SIZES = { web: 15, worker: 5 };
+var POOL_SIZES = { web: 5, worker: 2 };
 var OVERRIDE_ENV = {
   web: "DATABASE_CONNECTION_LIMIT",
   worker: "DATABASE_CONNECTION_LIMIT_WORKER"
@@ -31262,9 +31290,15 @@ function pooledDatabaseUrl(url, role = "web") {
   } catch {
     return url;
   }
-  if (parsed.searchParams.has("connection_limit")) return url;
+  if (!parsed.searchParams.has("statement_cache_size")) parsed.searchParams.set("statement_cache_size", "0");
+  let options = parsed.searchParams.get("options") ?? "";
+  if (!/\bjit\s*=/.test(options)) options = `${options} -c jit=off`.trim();
+  if (!/\bidle_session_timeout\s*=/.test(options)) options = `${options} -c idle_session_timeout=60000`.trim();
+  parsed.searchParams.set("options", options);
+  if (!parsed.searchParams.has("max_idle_connection_lifetime")) parsed.searchParams.set("max_idle_connection_lifetime", "30");
+  if (!parsed.searchParams.has("pool_timeout")) parsed.searchParams.set("pool_timeout", "20");
   const override = Number(process.env[OVERRIDE_ENV[role]]);
-  parsed.searchParams.set("connection_limit", String(Number.isInteger(override) && override > 0 ? override : POOL_SIZES[role]));
+  if (!parsed.searchParams.has("connection_limit")) parsed.searchParams.set("connection_limit", String(Number.isInteger(override) && override > 0 ? override : POOL_SIZES[role]));
   return parsed.toString();
 }
 

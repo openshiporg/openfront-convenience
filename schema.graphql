@@ -2717,6 +2717,7 @@ type PriceBookEntry {
   business: Business
   priceBook: PriceBook
   variant: ProductVariant
+  label: String
   lookupKey: String
   amountCents: Int
   minQuantity: Decimal

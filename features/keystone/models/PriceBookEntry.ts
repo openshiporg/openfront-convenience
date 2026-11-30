@@ -1,5 +1,5 @@
-import { list } from "@keystone-6/core";
-import { relationship, select, text, timestamp } from "@keystone-6/core/fields";
+import { graphql, list } from "@keystone-6/core";
+import { relationship, select, text, timestamp, virtual } from "@keystone-6/core/fields";
 
 import { tenantAccess } from "../access";
 import { businessField, centsField, metadataField, quantityField } from "./modelFields";
@@ -20,14 +20,31 @@ export const PriceBookEntry = list({
     },
   },
   ui: {
-    labelField: "lookupKey",
+    labelField: "label",
     listView: { initialColumns: ["variant", "priceBook", "amountCents", "status", "startsAt"] },
   },
   fields: {
     business: businessField(),
     priceBook: relationship({ ref: "PriceBook.entries" }),
     variant: relationship({ ref: "ProductVariant.priceEntries" }),
-    lookupKey: text({ isIndexed: "unique", validation: { isRequired: true } }),
+    // What staff see as the entry's title: the item and its price book, not the internal lookup key.
+    label: virtual({
+      field: graphql.field({
+        type: graphql.String,
+        async resolve(item, _args, context) {
+          const entry = item as { variantId?: string | null; priceBookId?: string | null; lookupKey?: string };
+          const [variant, book] = await Promise.all([
+            entry.variantId ? context.db.ProductVariant.findOne({ where: { id: entry.variantId } }) : null,
+            entry.priceBookId ? context.db.PriceBook.findOne({ where: { id: entry.priceBookId } }) : null,
+          ]);
+          const itemName = (variant as { title?: string; sku?: string } | null)?.title || (variant as { sku?: string } | null)?.sku || "Price";
+          const bookName = (book as { name?: string } | null)?.name;
+          return bookName ? itemName + " · " + bookName : itemName;
+        },
+      }),
+      ui: { itemView: { fieldMode: "hidden" } },
+    }),
+    lookupKey: text({ isIndexed: "unique", validation: { isRequired: true }, ui: { description: "Internal key used by the register to find this price." } }),
     amountCents: centsField(),
     minQuantity: quantityField({ defaultValue: "1.0000", min: "0.0001" }),
     maxQuantity: quantityField({ required: false, min: "0.0001" }),

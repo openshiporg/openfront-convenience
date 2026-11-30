@@ -65,7 +65,7 @@ export function centsField({
       ...(allowNegative ? {} : { min: 0 }),
     },
     ui: {
-      description: description ?? "Amount in integer minor currency units (cents)",
+      description: description ?? "In cents: 350 means $3.50.",
     },
   });
 }
