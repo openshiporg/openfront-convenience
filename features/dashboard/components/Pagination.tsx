@@ -261,7 +261,7 @@ export function Pagination({
           <div className="flex items-center gap-x-1 rounded-md bg-background py-1.5 sm:py-2 pr-2 pl-1 font-semibold dark:text-zinc-50 ring-1 ring-inset dark:ring-input ring-zinc-300 h-11 sm:h-9">
             <div className="flex items-center gap-x-1.5 px-2">
               <input
-                aria-label="Page number" className="w-7 sm:w-6 bg-transparent border-0 p-0 text-center text-base sm:text-sm font-semibold focus:ring-0 h-full"
+                aria-label="Page number" className="min-w-11 sm:min-w-0 w-7 sm:w-6 bg-transparent border-0 p-0 text-center text-base sm:text-sm font-semibold focus:ring-0 h-full"
                 type="text"
                 value={currentPageInput}
                 onChange={handlePageInputChange}

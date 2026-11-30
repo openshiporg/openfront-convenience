@@ -94,7 +94,7 @@ function QueueTable({ items }: { items: QueueItem[] }) {
             <Td className="max-sm:py-2.5">
               <Link
                 href={item.href}
-                className="inline-flex min-h-6 flex-wrap items-baseline gap-x-2 font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring max-sm:min-h-10 max-sm:items-center"
+                className="inline-flex min-h-6 flex-wrap items-baseline gap-x-2 font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring max-sm:min-h-11 max-sm:items-center"
               >
                 <span className="[overflow-wrap:anywhere]">{item.title}</span>
                 {item.reference ? <span className="font-mono text-[12px] font-normal text-muted-foreground">{item.reference}</span> : null}
@@ -149,7 +149,7 @@ function StoreDays({
                 <Td>
                   <Link
                     href={`/dashboard/platform/reconciliation${q}`}
-                    className="inline-flex min-h-6 items-center font-mono text-[12px] font-medium text-foreground hover:underline max-sm:min-h-10"
+                    className="inline-flex min-h-6 items-center font-mono text-[12px] font-medium text-foreground hover:underline max-sm:min-h-11"
                   >
                     {row.title}
                   </Link>

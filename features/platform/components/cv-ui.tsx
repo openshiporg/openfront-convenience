@@ -70,7 +70,7 @@ export const trackClass =
   "flex max-w-full items-stretch gap-0 overflow-x-auto border-b border-border [scrollbar-width:none]";
 
 export const pillClass =
-  "-mb-px inline-flex min-h-9 max-sm:min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-none border-b-2 border-transparent px-3 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-50 data-[active=true]:border-foreground data-[active=true]:text-foreground aria-selected:border-foreground aria-selected:text-foreground max-sm:min-h-10";
+  "-mb-px inline-flex min-h-9 max-sm:min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-none border-b-2 border-transparent px-3 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-50 data-[active=true]:border-foreground data-[active=true]:text-foreground aria-selected:border-foreground aria-selected:text-foreground max-sm:min-h-11";
 
 /** Primary action: a flat ink button with 4px corners. */
 export const primaryButtonClass =

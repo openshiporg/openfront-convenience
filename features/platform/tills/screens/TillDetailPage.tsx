@@ -175,7 +175,7 @@ export async function TillDetailPage({ params, searchParams }: { params: Promise
               {session.sales.map((sale) => (
                 <Tr key={sale.id}>
                   <Td>
-                    <Link className="inline-flex min-h-6 items-center font-mono text-[12px] font-medium hover:underline max-sm:min-h-10" href={`/dashboard/platform/sales/${sale.id}${q}`}>
+                    <Link className="inline-flex min-h-6 items-center font-mono text-[12px] font-medium hover:underline max-sm:min-h-11" href={`/dashboard/platform/sales/${sale.id}${q}`}>
                       {shortRef(sale.receiptNumber)}
                     </Link>
                   </Td>

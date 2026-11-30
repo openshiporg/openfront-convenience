@@ -191,7 +191,7 @@ function SessionTable({
               <Td className="max-sm:py-2.5">
                 <Link
                   href={`/dashboard/platform/tills/${session.id}${q}`}
-                  className="inline-flex min-h-6 flex-wrap items-baseline gap-x-2 font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring max-sm:min-h-10 max-sm:items-center"
+                  className="inline-flex min-h-6 flex-wrap items-baseline gap-x-2 font-medium text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring max-sm:min-h-11 max-sm:items-center"
                 >
                   {session.register?.name ?? "Till"}
                   <span className="font-mono text-[12px] text-muted-foreground">{shortRef(session.sessionNumber)}</span>

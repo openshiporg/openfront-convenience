@@ -791,7 +791,7 @@ export async function PosPage({
                           {projection.rows.map((row) => (
                             <Tr key={row.id}>
                               <Td>
-                                <Link href={`/dashboard/platform/sales/${row.id}`} className="inline-flex min-h-6 items-center font-mono text-[12px] font-medium hover:underline max-sm:min-h-10">
+                                <Link href={`/dashboard/platform/sales/${row.id}`} className="inline-flex min-h-6 items-center font-mono text-[12px] font-medium hover:underline max-sm:min-h-11">
                                   {row.title}
                                 </Link>
                               </Td>

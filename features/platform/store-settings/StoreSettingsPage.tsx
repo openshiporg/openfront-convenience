@@ -59,7 +59,7 @@ export async function StoreSettingsPage({
               <li key={entry.id}>
                 <a
                   href={`#${entry.id}`}
-                  className="inline-flex min-h-9 items-baseline gap-1.5 rounded-[4px] border px-3 py-2 text-sm font-medium text-foreground hover:bg-muted max-sm:min-h-10"
+                  className="inline-flex min-h-9 items-baseline gap-1.5 rounded-[4px] border px-3 py-2 text-sm font-medium text-foreground hover:bg-muted max-sm:min-h-11"
                 >
                   <Dot tone="warn" />
                   {entry.label}
@@ -152,7 +152,7 @@ export async function StoreSettingsPage({
                 {published ? "Published" : "Draft"}
               </span>
               {published ? (
-                <Link href="/" target="_blank" className="inline-flex min-h-8 items-center gap-1 rounded-[4px] px-2 text-xs font-medium text-foreground hover:bg-background max-sm:min-h-10">
+                <Link href="/" target="_blank" className="inline-flex min-h-8 items-center gap-1 rounded-[4px] px-2 text-xs font-medium text-foreground hover:bg-background max-sm:min-h-11">
                   Open storefront
                   <ArrowUpRight aria-hidden="true" className="size-3.5" />
                 </Link>
