@@ -8,7 +8,7 @@ import { CategoryRail, CheckoutDock, SidePanel } from "../components/Aside";
 import { ProductPhoto, ProductRow, categoryHref, lineFor, priceOf, variantSize, type Product } from "../components/ProductRow";
 import { Stepper } from "../components/Stepper";
 import { ReorderBanner } from "../components/Reorder";
-import { basket, catalog, currentCustomer, customerHistory, customerRewards, firstPage, history, lastWebOrder, money, pickupOrder, type Basket } from "../lib/data";
+import { basket, catalog, openBasket, currentCustomer, customerHistory, customerRewards, firstPage, history, lastWebOrder, money, pickupOrder, type Basket } from "../lib/data";
 import { PickupPayment } from "../components/PickupPayment";
 import { PickupState, PickupWhen } from "../components/PickupTiming";
 import { getPublicStorefrontProjection } from "../lib/public-storefront";
@@ -99,7 +99,7 @@ export async function ShopPage({ searchParams }: { searchParams: Search }) {
   const [data, projection, current, lastOrder] = await Promise.all([
     catalog({ search: query || undefined, category: category || undefined, page }),
     getPublicStorefrontProjection(),
-    basket(),
+    openBasket(),
     lastWebOrder(),
   ]);
   const products = data?.products ?? [];
@@ -189,7 +189,7 @@ const stockLabel = { in_stock: { tone: "ok", label: "In stock" }, ask: { tone: "
 
 export async function ProductPage({ params }: { params: Promise<{ productId: string }> }) {
   const { productId } = await params;
-  const [data, projection, current] = await Promise.all([catalog({ productId }), getPublicStorefrontProjection(), basket()]);
+  const [data, projection, current] = await Promise.all([catalog({ productId }), getPublicStorefrontProjection(), openBasket()]);
   const product = data?.products[0];
   if (!product || !data) notFound();
   const onlinePickup = Boolean(data.onlinePickup);
@@ -313,7 +313,7 @@ function Totals({ basket: current, label = "Total" }: { basket: Basket; label?: 
 }
 
 export async function BasketPage({ searchParams }: { searchParams: Search }) {
-  const [search, data, current, projection] = await Promise.all([searchParams, firstPage(), basket(), getPublicStorefrontProjection()]);
+  const [search, data, current, projection] = await Promise.all([searchParams, firstPage(), openBasket(), getPublicStorefrontProjection()]);
   if (!data?.onlinePickup) redirect("/shop?from=basket");
   const lines = current?.lines ?? [];
   const count = lines.reduce((sum, line) => sum + Number(line.quantity), 0);

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ShopShell } from "../components/ShopShell";
 import { CategoryRail, CheckoutDock } from "../components/Aside";
 import { ProductRow } from "../components/ProductRow";
-import { basket, firstPage } from "../lib/data";
+import { firstPage, openBasket } from "../lib/data";
 import { getPublicStorefrontProjection } from "../lib/public-storefront";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -20,7 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export async function StorefrontPage() {
   const projection = await getPublicStorefrontProjection();
   const published = projection.state === "published" && Boolean(projection.identity);
-  const [data, current] = published ? await Promise.all([firstPage(), basket()]) : [null, null];
+  const [data, current] = published ? await Promise.all([firstPage(), openBasket()]) : [null, null];
   const madeInStore = new Set(projection.categories.flatMap((category) => category.products.filter((product) => product.preparedFood).map((product) => product.id)));
   const onlinePickup = Boolean(data?.onlinePickup);
   const products = data?.products ?? [];

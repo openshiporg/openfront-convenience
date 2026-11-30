@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { keystoneClient } from "@/features/dashboard/lib/keystoneClient";
 import { passwordResetEmailAvailable } from "@/features/dashboard/lib/authFlow";
 import { isCommonPassword } from "./lib/password-rules";
-import { basket, catalog, lastWebOrder } from "./lib/data";
+import { catalog, lastWebOrder, openBasket } from "./lib/data";
 import { isDuplicateEmail } from "./lib/auth-errors";
 import { reorderable } from "./lib/reorder";
 import { clearBasket, readBasket, writeBasket } from "./lib/basket-cookies";
@@ -122,7 +122,7 @@ export async function reorderLast() {
   const [last, data] = await Promise.all([lastWebOrder(), catalog({ page: 1 })]);
   if (!last || !data?.onlinePickup) redirect("/shop");
   for (const item of reorderable(last, data)) {
-    const current = (await basket())?.lines.find((line) => line.titleSnapshot === item.title && line.variantTitleSnapshot === item.variantTitle);
+    const current = (await openBasket())?.lines.find((line) => line.titleSnapshot === item.title && line.variantTitleSnapshot === item.variantTitle);
     const form = new FormData();
     form.set("variantId", item.variantId);
     if (current) form.set("lineId", current.id);

@@ -17,6 +17,11 @@ export async function basket() {
   const result = await keystoneClient<{ storefrontBasket: Basket | null }>("query Basket($cartId: ID!, $token: String!) { storefrontBasket(cartId: $cartId, token: $token) }", { cartId, token });
   return result.success ? result.data.storefrontBasket : null;
 }
+/** The basket the shopper can still change. A paid basket stays readable for its order page only. */
+export async function openBasket() {
+  const current = await basket();
+  return current?.status === "open" ? current : null;
+}
 export async function customer() {
   const result = await keystoneClient<{ authenticatedItem: { id: string; name: string; email: string } | null }>("query { authenticatedItem { ... on User { id name email } } }");
   return result.success ? result.data.authenticatedItem : null;
