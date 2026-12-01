@@ -1719,6 +1719,13 @@ img.sf-product__photo {
   .sf-foot__nav {
     margin-left: 0;
   }
+  .sf-foot__nav a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
   /* The checkout bar floats over the page end: leave room for it. */
   .sf:has(.sf-bar) .sf-foot {
     padding-bottom: calc(76px + env(safe-area-inset-bottom));

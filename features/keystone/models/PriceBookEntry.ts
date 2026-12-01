@@ -21,7 +21,7 @@ export const PriceBookEntry = list({
   },
   ui: {
     labelField: "label",
-    listView: { initialColumns: ["variant", "priceBook", "amountCents", "status", "startsAt"] },
+    listView: { initialColumns: ["label", "amountCents", "status", "startsAt"] },
   },
   fields: {
     business: businessField(),
@@ -44,7 +44,7 @@ export const PriceBookEntry = list({
           return bookName ? itemName + " · " + bookName : itemName;
         },
       }),
-      ui: { itemView: { fieldMode: "hidden" } },
+      ui: { createView: { fieldMode: "hidden" }, itemView: { fieldMode: "read" }, listView: { fieldMode: "read" } },
     }),
     lookupKey: text({ isIndexed: "unique", validation: { isRequired: true }, ui: { description: "Internal key used by the register to find this price." } }),
     amountCents: centsField(),

@@ -452,7 +452,7 @@ export function ItemPageClient({ list, item, itemId }: ItemPageClientProps) {
             )}
             <Button
               size="sm"
-              className="sm:text-sm text-xs"
+              className="sm:text-sm text-xs max-sm:h-11"
               onClick={handleSave}
               disabled={!hasChanges || loading || saveState === 'saving'}
             >
@@ -493,7 +493,7 @@ export function ItemPageClient({ list, item, itemId }: ItemPageClientProps) {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="rounded-sm h-6 w-6 flex-shrink-0"
+                        className="rounded-sm h-6 w-6 max-sm:size-11 flex-shrink-0"
                         onClick={handleCopyId}
                       >
                         <Copy className="size-3" />
