@@ -9,9 +9,10 @@ import { ProductPhoto, ProductRow, categoryHref, lineFor, priceOf, variantSize, 
 import { Stepper } from "../components/Stepper";
 import { ReorderBanner } from "../components/Reorder";
 import { basket, catalog, openBasket, currentCustomer, customerHistory, customerRewards, firstPage, history, lastWebOrder, money, pickupOrder, type Basket } from "../lib/data";
-import { PickupPayment } from "../components/PickupPayment";
+import { CheckoutPickup } from "../components/PickupTimePicker";
 import { PickupState, PickupWhen } from "../components/PickupTiming";
-import { getPublicStorefrontProjection } from "../lib/public-storefront";
+import { getPickupTimes, getPublicStorefrontProjection } from "../lib/public-storefront";
+import { pickupTimeFull } from "../lib/pickup-slots";
 import { customerAuth, customerForgot, customerReset, customerSignout, removeBasketLine, startNewBasket } from "../actions";
 import { storefrontTitle } from "../lib/metadata";
 import { shortRef } from "@/features/platform/lib/labels";
@@ -59,8 +60,12 @@ const statusLabel = (status: string) => {
   return text[0]?.toUpperCase() + text.slice(1);
 };
 /** What the customer needs to know about an order: where it is, or what was refunded. */
-const orderState = (order: { status: string; pickupStatus?: string }) => {
+const orderState = (order: { status: string; pickupStatus?: string; scheduledFor?: string | null }, timeZone?: string | null) => {
   if (order.status === "partially_refunded") return { tone: "warn", label: "Partly refunded" };
+  // An order placed ahead says when it will be ready until that time comes.
+  if (order.status === "completed" && order.pickupStatus === "ready_for_pickup" && order.scheduledFor && new Date(order.scheduledFor).getTime() > Date.now()) {
+    return { tone: "warn", label: `Pickup ${new Date(order.scheduledFor).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: timeZone || undefined })}` };
+  }
   if (order.status === "completed" && order.pickupStatus === "ready_for_pickup") return { tone: "warn", label: "Ready for pickup" };
   if (order.status === "completed" && order.pickupStatus === "picked_up") return { tone: "ok", label: "Picked up" };
   return { tone: orderTone(order.status), label: statusLabel(order.status) };
@@ -365,7 +370,7 @@ export async function BasketPage({ searchParams }: { searchParams: Search }) {
 }
 
 export async function CheckoutPage() {
-  const [data, current, projection, user] = await Promise.all([firstPage(), basket(), getPublicStorefrontProjection(), currentCustomer()]);
+  const [data, current, projection, user, times] = await Promise.all([firstPage(), basket(), getPublicStorefrontProjection(), currentCustomer(), getPickupTimes()]);
   if (!data?.onlinePickup) redirect("/shop?from=checkout");
   if (current?.status === "converted") redirect("/checkout/complete");
   if (!current || !current.lines.length) redirect("/basket");
@@ -379,16 +384,15 @@ export async function CheckoutPage() {
         </Link>
         <PageHead title="Checkout" />
         <div className="sf-checkout">
-          <section className="sf-card sf-pay" aria-labelledby="sf-pay-title">
-            <h2 id="sf-pay-title" className="sf-section__title">
-              Payment
-            </h2>
-            <p className="sf-panelr__note">
-              <Clock aria-hidden="true" className="sf-icon" />
-              <PickupWhen prefix="Pickup at" place={pickupPlace(projection.location)} hours={projection.location?.hours} timeZone={projection.location?.timezone} />
-            </p>
-            <PickupPayment total={money(current.totalCents, current.currencyCode)} defaultEmail={user?.email ?? ""} />
-          </section>
+          <div className="sf-checkout__main">
+            <CheckoutPickup
+              total={money(current.totalCents, current.currencyCode)}
+              defaultEmail={user?.email ?? ""}
+              place={pickupPlace(projection.location)}
+              times={{ openNow: times.openNow, leadMinutes: times.leadMinutes, timeZoneName: times.timeZoneName, groups: times.groups }}
+              saved={current.scheduledFor}
+            />
+          </div>
           <aside className="sf-card sf-summary" aria-label="Order summary">
             <h2 className="sf-section__title">Order</h2>
             <ul className="sf-mini">
@@ -430,9 +434,14 @@ export async function PickupCompletePage({ searchParams }: { searchParams?: Prom
           <h1 id="sf-placed-title" className="sf-listhead__title">
             {closed ? closedLabel : "Order placed"}
           </h1>
-          <PickupState pickedUp={pickedUp} closedLabel={closedLabel} hours={projection.location?.hours} timeZone={projection.location?.timezone} />
+          <PickupState pickedUp={pickedUp} closedLabel={closedLabel} hours={projection.location?.hours} timeZone={projection.location?.timezone} scheduledFor={order.scheduledFor} />
           <p className="sf-placed__no sf-num">{shortRef(order.receiptNumber)}</p>
-          {closed ? null : <p className="sf-muted">Show this order number at the counter at {pickupPlace(projection.location)}.</p>}
+          {closed ? null : (
+            <p className="sf-muted">
+              {order.scheduledFor && !pickedUp ? `Your order will be ready ${pickupTimeFull(order.scheduledFor, projection.location?.timezone)}. ` : ""}
+              Show this order number at the counter at {pickupPlace(projection.location)}.
+            </p>
+          )}
           {partlyRefunded ? <p className="sf-muted">Part of this order was refunded: {money(order.refundedCents, order.currencyCode)}.</p> : null}
           <ul className="sf-lines sf-placed__lines">
             {order.lines.map((line, index) => (
@@ -480,7 +489,8 @@ function PageHead({ title, children }: { title: React.ReactNode; children?: Reac
 
 export async function AccountPage() {
   const user = await currentCustomer();
-  const [orders, accounts] = await Promise.all([customerHistory(), customerRewards()]);
+  const [orders, accounts, projection] = await Promise.all([customerHistory(), customerRewards(), getPublicStorefrontProjection()]);
+  const timeZone = projection.location?.timezone;
   return (
     <ShopShell>
       <div className="sf-page">
@@ -580,8 +590,8 @@ export async function AccountPage() {
                       </span>
                     </span>
                     <span className="sf-state">
-                      <span className="sf-dot" data-tone={orderState(order).tone} aria-hidden="true" />
-                      {orderState(order).label}
+                      <span className="sf-dot" data-tone={orderState(order, timeZone).tone} aria-hidden="true" />
+                      {orderState(order, timeZone).label}
                     </span>
                     <span className="sf-order__total sf-num">{money(order.totalCents, order.currencyCode)}</span>
                   </Link>
@@ -606,7 +616,7 @@ export async function ReceiptPage({ params }: { params: Promise<{ saleId: string
   if (!user) redirect("/account/signin");
   const [[order], projection] = await Promise.all([history(saleId), getPublicStorefrontProjection()]);
   if (!order) notFound();
-  const state = orderState(order);
+  const state = orderState(order, projection.location?.timezone);
   return (
     <ShopShell>
       <div className="sf-page">
@@ -658,6 +668,7 @@ export async function ReceiptPage({ params }: { params: Promise<{ saleId: string
               </div>
             ) : null}
           </dl>
+          {order.scheduledFor ? <p className="sf-muted sf-receipt__when">Pickup time: {pickupTimeFull(order.scheduledFor, projection.location?.timezone)}</p> : null}
           {order.completedAt ? (
             <p className="sf-muted sf-receipt__when">
               {new Date(order.completedAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: projection.location?.timezone || undefined })}

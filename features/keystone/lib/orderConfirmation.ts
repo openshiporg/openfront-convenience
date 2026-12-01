@@ -4,6 +4,8 @@
 // Recipient: the signed-in customer's email, else the guest's optional "Email for receipt" kept on
 // Cart.metadata.receiptEmail (no account, no link to one). With neither, skipped_no_recipient.
 
+import { pickupTimeFull } from "../../storefront/lib/pickup-slots";
+
 type Send = (order: any) => Promise<{ sent: boolean; error?: string; messageId?: string; response?: string }>;
 
 export const CONFIRMATION_ACTION = "pickup.order.confirmation_email";
@@ -16,7 +18,7 @@ export async function deliverOrderConfirmation(prisma: any, saleId: string, proo
   try {
     const sale = await prisma.sale.findUnique({
       where: { id: saleId },
-      select: { id: true, businessId: true, storeId: true, receiptNumber: true, currencyCode: true, totalCents: true, store: { select: { name: true } }, customer: { select: { email: true, name: true } },
+      select: { id: true, businessId: true, storeId: true, receiptNumber: true, currencyCode: true, totalCents: true, scheduledFor: true, store: { select: { name: true, timezone: true } }, customer: { select: { email: true, name: true } },
         lines: { select: { titleSnapshot: true, variantTitleSnapshot: true, quantity: true, totalCents: true }, orderBy: { lineNumber: "asc" }, take: 100 } },
     });
     if (!sale) return;
@@ -44,6 +46,7 @@ export async function deliverOrderConfirmation(prisma: any, saleId: string, proo
         to: email, storeName: sale.store?.name || "the store", orderNumber: sale.receiptNumber, name: sale.customer?.name || "there",
         lines: sale.lines.map((line: any) => ({ title: line.variantTitleSnapshot ? `${line.titleSnapshot} (${line.variantTitleSnapshot})` : line.titleSnapshot, quantity: String(line.quantity), total: money(line.totalCents) })),
         total: money(sale.totalCents),
+        ...(sale.scheduledFor ? { pickupTime: pickupTimeFull(sale.scheduledFor, sale.store?.timezone) } : {}),
         link: receiptLink(sale.id, Boolean(sale.customer?.email), proof, cart?.id),
       });
       await (result.sent ? mark("sent", undefined, result.messageId, result.response) : mark("failed", result.error || "send_failed"));

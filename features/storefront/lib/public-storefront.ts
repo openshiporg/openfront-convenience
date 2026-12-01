@@ -8,7 +8,8 @@ import {
   conveniencePublicStorefrontProjection,
   type PublicStorefrontProjection,
 } from "@/features/keystone/mutations/publicStorefrontProjection";
-import { reconcileOpenPickupPayments } from "@/features/keystone/mutations/pickupOperations";
+import { pickupTimesForStore, reconcileOpenPickupPayments } from "@/features/keystone/mutations/pickupOperations";
+import { publishedStore } from "@/features/keystone/mutations/storefrontOperations";
 
 export const getPublicStorefrontProjection = cache(
   async (): Promise<PublicStorefrontProjection> => {
@@ -37,3 +38,15 @@ export const getPublicStorefrontProjection = cache(
     }
   },
 );
+
+/** What checkout offers for the pickup time, worked out on this request from the store's hours and clock. */
+export const getPickupTimes = cache(async () => {
+  await connection();
+  try {
+    const { store } = await publishedStore(keystoneContext.sudo().prisma);
+    return pickupTimesForStore(store);
+  } catch {
+    // No published store: checkout redirects before this matters.
+    return { openNow: true, leadMinutes: 0, timeZone: "UTC", timeZoneName: "UTC", groups: [] };
+  }
+});

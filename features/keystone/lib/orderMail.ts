@@ -9,6 +9,8 @@ export type OrderConfirmationEmail = {
   lines: Array<{ title: string; quantity: string; total: string }>;
   total: string;
   link: string;
+  /** The pickup time the shopper chose, in the store's time zone; absent for "as soon as possible". */
+  pickupTime?: string;
 };
 
 
@@ -33,7 +35,7 @@ export async function sendOrderConfirmationEmail(order: OrderConfirmationEmail):
         storeName: order.storeName,
         preheader: `Order ${orderCode(order.orderNumber)}`,
         title: "Your order is placed",
-        body: `${emailParagraph(`Thanks ${escapeHtml(order.name)}. Order <strong>${escapeHtml(orderCode(order.orderNumber))}</strong> at ${escapeHtml(order.storeName)}. Show this number at the counter when you pick it up.`)}
+        body: `${emailParagraph(`Thanks ${escapeHtml(order.name)}. Order <strong>${escapeHtml(orderCode(order.orderNumber))}</strong> at ${escapeHtml(order.storeName)}. Show this number at the counter when you pick it up.`)}${order.pickupTime ? `\n${emailParagraph(`Pickup time: <strong>${escapeHtml(order.pickupTime)}</strong>`)}` : ""}
 ${emailItems(order.lines.map((line) => ({ title: line.title, quantity: line.quantity as unknown as number, amount: line.total })))}
 ${emailTotals([{ label: "Paid", value: order.total }])}
 ${emailButton("View your receipt", order.link)}`,

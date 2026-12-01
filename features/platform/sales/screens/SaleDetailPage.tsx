@@ -29,6 +29,7 @@ type Sale = {
   receiptNumber: string;
   status: string;
   pickupStatus: string;
+  scheduledFor: string | null;
   source: string;
   currencyCode: string;
   subtotalCents: number;
@@ -64,7 +65,7 @@ export async function SaleDetailPage({ params, searchParams }: { params: Promise
   const response = await keystoneClient<{ sale: Sale | null }>(
     `query PlatformSale($id: ID!) {
       sale(where: { id: $id }) {
-        id receiptNumber status pickupStatus source currencyCode subtotalCents discountCents taxCents totalCents refundedCents startedAt completedAt voidedAt
+        id receiptNumber status pickupStatus scheduledFor source currencyCode subtotalCents discountCents taxCents totalCents refundedCents startedAt completedAt voidedAt
         cashier { employeeNumber user { name } }
         customer { name email }
         loyaltyAccount { id accountNumber }
@@ -137,14 +138,22 @@ export async function SaleDetailPage({ params, searchParams }: { params: Promise
           </dl>
           {sale.pickupStatus === "ready_for_pickup" && sale.status === "completed" ? (
             <form action={markPickedUpAction} className="flex flex-col gap-2 border-t px-4 py-3">
-              <p className="text-[13px] text-muted-foreground">Paid online · waiting for pickup</p>
+              <p className="text-[13px] text-muted-foreground">
+                {sale.scheduledFor ? (
+                  <>
+                    Paid online · pickup scheduled for <span className="font-medium text-foreground">{formatWhen(sale.scheduledFor, scope.timezone)}</span>
+                  </>
+                ) : (
+                  "Paid online · waiting for pickup, as soon as possible"
+                )}
+              </p>
               <input type="hidden" name="saleId" value={sale.id} />
               {scope.businessId ? <input type="hidden" name="businessId" value={scope.businessId} /> : null}
               {scope.storeId ? <input type="hidden" name="storeId" value={scope.storeId} /> : null}
               <button type="submit" className={primaryButtonClass}>Mark collected</button>
             </form>
           ) : sale.pickupStatus === "picked_up" ? (
-            <p className="border-t px-4 py-3 text-[13px] text-muted-foreground">Collected</p>
+            <p className="border-t px-4 py-3 text-[13px] text-muted-foreground">Collected{sale.scheduledFor ? ` · pickup was scheduled for ${formatWhen(sale.scheduledFor, scope.timezone)}` : ""}</p>
           ) : null}
           <div className="flex flex-wrap gap-2 border-t px-4 py-3">
             {refundable ? (

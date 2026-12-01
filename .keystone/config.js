@@ -145,6 +145,215 @@ var init_email_layout = __esm({
   }
 });
 
+// features/storefront/lib/storefront-settings.ts
+function normalizeStorefrontHours(value) {
+  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  return Object.fromEntries(
+    STOREFRONT_DAYS.map((day) => {
+      const raw = source[day];
+      const hours = typeof raw === "string" ? raw.trim() : "";
+      return [day, hours.length <= 40 ? hours : ""];
+    })
+  );
+}
+function storefrontHoursFromMetadata(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { ...EMPTY_STOREFRONT_HOURS };
+  }
+  return normalizeStorefrontHours(
+    value.publicHours
+  );
+}
+function mergeStorefrontHoursMetadata(metadata, hours) {
+  const current = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
+  return { ...current, publicHours: hours };
+}
+var STOREFRONT_DAYS, EMPTY_STOREFRONT_HOURS;
+var init_storefront_settings = __esm({
+  "features/storefront/lib/storefront-settings.ts"() {
+    "use strict";
+    STOREFRONT_DAYS = [
+      "monday",
+      "tuesday",
+      "wednesday",
+      "thursday",
+      "friday",
+      "saturday",
+      "sunday"
+    ];
+    EMPTY_STOREFRONT_HOURS = {
+      monday: "",
+      tuesday: "",
+      wednesday: "",
+      thursday: "",
+      friday: "",
+      saturday: "",
+      sunday: ""
+    };
+  }
+});
+
+// features/storefront/lib/open-now.ts
+function clockMinutes(hour, minute, meridiem) {
+  if (minute > 59) return null;
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    const pm = meridiem.startsWith("p");
+    return (hour % 12 + (pm ? 12 : 0)) * 60 + minute;
+  }
+  if (hour > 24) return null;
+  return hour % 24 * 60 + minute;
+}
+function parseHours(text95) {
+  const value = text95.trim().toLowerCase().replace(/[–—]/g, "-").replace(/\s+to\s+/g, "-").replace(/\bmidnight\b/g, "12am").replace(/\bnoon\b/g, "12pm").replace(/\./g, "");
+  if (!value) return null;
+  if (/^closed$/.test(value)) return { kind: "closed" };
+  if (/\b24\s*(hours|hrs|h|\/7)\b|^open 24/.test(value)) return { kind: "always" };
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)?\s*-\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)?$/.exec(value);
+  if (!match) return null;
+  const [, h1, m1 = "0", ap1, h2, m2 = "0", ap2] = match;
+  const close = clockMinutes(Number(h2), Number(m2), ap2);
+  const inferred = ap1 ?? (ap2 ? ap2.startsWith("p") ? Number(h1) === 12 ? "pm" : "am" : "pm" : void 0);
+  const open = clockMinutes(Number(h1), Number(m1), inferred);
+  if (open === null || close === null) return null;
+  return { kind: "range", open, close: close <= open ? close + 1440 : close };
+}
+var init_open_now = __esm({
+  "features/storefront/lib/open-now.ts"() {
+    "use strict";
+    init_storefront_settings();
+  }
+});
+
+// features/storefront/lib/pickup-slots.ts
+function parseClosedDates(value) {
+  const entries = Array.isArray(value) ? value.map(String) : String(value ?? "").split(/[\s,;]+/);
+  const dates = /* @__PURE__ */ new Set();
+  for (const raw of entries) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    if (!DATE.test(entry)) return null;
+    const [year, month, day] = entry.split("-").map(Number);
+    const check = new Date(Date.UTC(year, month - 1, day));
+    if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+    dates.add(entry);
+  }
+  return dates.size > MAX_CLOSED_DATES ? null : [...dates].sort();
+}
+function pickupSettingsFromMetadata(metadata) {
+  const source = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata.pickup : null;
+  const pickup = source && typeof source === "object" && !Array.isArray(source) ? source : {};
+  const lead = Number(pickup.leadMinutes);
+  return {
+    leadMinutes: Number.isInteger(lead) && lead >= PICKUP_LEAD_LIMITS.min && lead <= PICKUP_LEAD_LIMITS.max ? lead : DEFAULT_PICKUP_LEAD_MINUTES,
+    closedDates: parseClosedDates(pickup.closedDates) ?? []
+  };
+}
+function mergePickupSettingsMetadata(metadata, pickup) {
+  const current = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
+  return { ...current, pickup: { leadMinutes: pickup.leadMinutes, closedDates: pickup.closedDates } };
+}
+function safeZone(timeZone) {
+  try {
+    if (timeZone) {
+      new Intl.DateTimeFormat("en-US", { timeZone }).format(/* @__PURE__ */ new Date());
+      return timeZone;
+    }
+  } catch {
+  }
+  return "UTC";
+}
+function clockReader(timeZone) {
+  const formatter = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return (at) => {
+    const parts = Object.fromEntries(formatter.formatToParts(at).map((part) => [part.type, part.value]));
+    return { date: `${parts.year}-${parts.month}-${parts.day}`, day: Math.max(0, WEEKDAYS.indexOf(parts.weekday)), minutes: Number(parts.hour) * 60 + Number(parts.minute) };
+  };
+}
+function openAt(hours, closed, clock) {
+  const today = closed.has(clock.date) ? null : parseHours(hours[STOREFRONT_DAYS[clock.day]] ?? "");
+  if (today?.kind === "always") return true;
+  if (today?.kind === "range" && clock.minutes >= today.open && clock.minutes < today.close) return true;
+  const yesterday = closed.has(previousDate(clock.date)) ? null : parseHours(hours[STOREFRONT_DAYS[(clock.day + 6) % 7]] ?? "");
+  return yesterday?.kind === "range" && yesterday.close > 1440 && clock.minutes < yesterday.close - 1440;
+}
+function hasReadableHours(hours) {
+  return Boolean(hours) && STOREFRONT_DAYS.some((day) => parseHours(hours?.[day] ?? "") !== null);
+}
+function pickupOpenNow(hours, timeZone, settings, now = /* @__PURE__ */ new Date()) {
+  const clock = clockReader(safeZone(timeZone))(now);
+  const closed = new Set(settings.closedDates);
+  if (closed.has(clock.date)) return openAt(hours ?? {}, closed, clock);
+  if (parseHours(hours?.[STOREFRONT_DAYS[clock.day]] ?? "") === null) return true;
+  return openAt(hours ?? {}, closed, clock);
+}
+function pickupSlots(hours, timeZone, settings, now = /* @__PURE__ */ new Date()) {
+  if (!hours || !hasReadableHours(hours)) return [];
+  const zone = safeZone(timeZone);
+  const read = clockReader(zone);
+  const closed = new Set(settings.closedDates);
+  const step = SLOT_MINUTES * 6e4;
+  const lead = settings.leadMinutes * 6e4;
+  const days = /* @__PURE__ */ new Set();
+  const slots = [];
+  for (let at = Math.ceil((now.getTime() + lead) / step) * step; at - now.getTime() <= (PICKUP_DAYS + 1) * 864e5; at += step) {
+    const clock = read(new Date(at));
+    days.add(clock.date);
+    if (days.size > PICKUP_DAYS) break;
+    if (!openAt(hours, closed, clock)) continue;
+    if (lead && !openAt(hours, closed, read(new Date(at - lead)))) continue;
+    slots.push(new Date(at));
+  }
+  return slots;
+}
+function checkPickupTime(hours, timeZone, settings, value, now = /* @__PURE__ */ new Date()) {
+  if (value == null || value === "") {
+    if (pickupOpenNow(hours, timeZone, settings, now)) return { ok: true, scheduledFor: null };
+    return pickupSlots(hours, timeZone, settings, now).length ? { ok: false, message: "The store is closed right now. Choose a pickup time." } : { ok: true, scheduledFor: null };
+  }
+  const at = new Date(String(value));
+  if (typeof value !== "string" || Number.isNaN(at.getTime())) return { ok: false, message: "Choose a valid pickup time." };
+  const earlier = new Date(now.getTime() - GRACE_MINUTES * 6e4);
+  if (at.getTime() <= now.getTime() || !pickupSlots(hours, timeZone, settings, earlier).some((slot) => slot.getTime() === at.getTime())) {
+    return { ok: false, message: "That pickup time is no longer available. Choose another time." };
+  }
+  return { ok: true, scheduledFor: at };
+}
+function pickupTimeFull(at, timeZone) {
+  return new Intl.DateTimeFormat("en-US", { timeZone: safeZone(timeZone), weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(at));
+}
+function hoursWithClosedDates(hours, timeZone, settings, now = /* @__PURE__ */ new Date()) {
+  if (!settings.closedDates.length) return hours;
+  const read = clockReader(safeZone(timeZone));
+  const closed = new Set(settings.closedDates);
+  const result = { ...hours };
+  for (let offset = 0; offset < PICKUP_DAYS; offset += 1) {
+    const clock = read(new Date(now.getTime() + offset * 864e5));
+    if (closed.has(clock.date)) result[STOREFRONT_DAYS[clock.day]] = "Closed";
+  }
+  return result;
+}
+var SLOT_MINUTES, DEFAULT_PICKUP_LEAD_MINUTES, PICKUP_LEAD_LIMITS, PICKUP_DAYS, MAX_CLOSED_DATES, DATE, WEEKDAYS, previousDate, GRACE_MINUTES;
+var init_pickup_slots = __esm({
+  "features/storefront/lib/pickup-slots.ts"() {
+    "use strict";
+    init_open_now();
+    init_storefront_settings();
+    SLOT_MINUTES = 15;
+    DEFAULT_PICKUP_LEAD_MINUTES = 15;
+    PICKUP_LEAD_LIMITS = { min: 0, max: 240 };
+    PICKUP_DAYS = 7;
+    MAX_CLOSED_DATES = 60;
+    DATE = /^\d{4}-\d{2}-\d{2}$/;
+    WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    previousDate = (date2) => {
+      const [year, month, day] = date2.split("-").map(Number);
+      return new Date(Date.UTC(year, month - 1, day - 1)).toISOString().slice(0, 10);
+    };
+    GRACE_MINUTES = 10;
+  }
+});
+
 // features/integrations/payment/stripe.ts
 var stripe_exports = {};
 __export(stripe_exports, {
@@ -656,7 +865,8 @@ async function sendOrderConfirmationEmail(order) {
         storeName: order.storeName,
         preheader: `Order ${orderCode(order.orderNumber)}`,
         title: "Your order is placed",
-        body: `${emailParagraph(`Thanks ${escapeHtml(order.name)}. Order <strong>${escapeHtml(orderCode(order.orderNumber))}</strong> at ${escapeHtml(order.storeName)}. Show this number at the counter when you pick it up.`)}
+        body: `${emailParagraph(`Thanks ${escapeHtml(order.name)}. Order <strong>${escapeHtml(orderCode(order.orderNumber))}</strong> at ${escapeHtml(order.storeName)}. Show this number at the counter when you pick it up.`)}${order.pickupTime ? `
+${emailParagraph(`Pickup time: <strong>${escapeHtml(order.pickupTime)}</strong>`)}` : ""}
 ${emailItems(order.lines.map((line) => ({ title: line.title, quantity: line.quantity, amount: line.total })))}
 ${emailTotals([{ label: "Paid", value: order.total }])}
 ${emailButton("View your receipt", order.link)}`
@@ -702,7 +912,8 @@ async function deliverOrderConfirmation(prisma, saleId, proof, send) {
         receiptNumber: true,
         currencyCode: true,
         totalCents: true,
-        store: { select: { name: true } },
+        scheduledFor: true,
+        store: { select: { name: true, timezone: true } },
         customer: { select: { email: true, name: true } },
         lines: { select: { titleSnapshot: true, variantTitleSnapshot: true, quantity: true, totalCents: true }, orderBy: { lineNumber: "asc" }, take: 100 }
       }
@@ -740,6 +951,7 @@ async function deliverOrderConfirmation(prisma, saleId, proof, send) {
         name: sale.customer?.name || "there",
         lines: sale.lines.map((line) => ({ title: line.variantTitleSnapshot ? `${line.titleSnapshot} (${line.variantTitleSnapshot})` : line.titleSnapshot, quantity: String(line.quantity), total: money(line.totalCents) })),
         total: money(sale.totalCents),
+        ...sale.scheduledFor ? { pickupTime: pickupTimeFull(sale.scheduledFor, sale.store?.timezone) } : {},
         link: receiptLink(sale.id, Boolean(sale.customer?.email), proof, cart?.id)
       });
       await (result.sent ? mark("sent", void 0, result.messageId, result.response) : mark("failed", result.error || "send_failed"));
@@ -769,6 +981,7 @@ var CONFIRMATION_ACTION;
 var init_orderConfirmation = __esm({
   "features/keystone/lib/orderConfirmation.ts"() {
     "use strict";
+    init_pickup_slots();
     CONFIRMATION_ACTION = "pickup.order.confirmation_email";
   }
 });
@@ -2507,6 +2720,8 @@ var Cart = (0, import_core8.list)({
       ui: { itemView: { fieldMode: "hidden" }, listView: { fieldMode: "hidden" } }
     }),
     expiresAt: (0, import_fields10.timestamp)(),
+    // Online pickup: the pickup time the shopper chose at checkout. Empty means as soon as possible.
+    scheduledFor: (0, import_fields10.timestamp)(),
     lines: (0, import_fields10.relationship)({ ref: "CartLine.cart", many: true }),
     promotions: (0, import_fields10.relationship)({ ref: "Promotion", many: true }),
     sale: (0, import_fields10.relationship)({ ref: "Sale.cart" }),
@@ -4981,7 +5196,9 @@ var PriceBookEntry = (0, import_core56.list)({
             entry.variantId ? context.db.ProductVariant.findOne({ where: { id: entry.variantId } }) : null,
             entry.priceBookId ? context.db.PriceBook.findOne({ where: { id: entry.priceBookId } }) : null
           ]);
-          const itemName = variant?.title || variant?.sku || "Price";
+          const v = variant;
+          const product = v?.productId ? await context.db.Product.findOne({ where: { id: v.productId } }) : null;
+          const itemName = [product?.title, v?.title || v?.sku].filter(Boolean).join(", ") || "Price";
           const bookName = book?.name;
           return bookName ? itemName + " \xB7 " + bookName : itemName;
         }
@@ -6058,6 +6275,8 @@ var Sale = (0, import_core79.list)({
       defaultValue: "none",
       validation: { isRequired: true }
     }),
+    // Online pickup: the pickup time the shopper chose. Empty means as soon as possible.
+    scheduledFor: (0, import_fields82.timestamp)({ ui: { description: "Pickup time the customer chose. Empty means as soon as possible." } }),
     currencyCode: currencyCodeField(),
     subtotalCents: centsField(),
     discountCents: centsField({ defaultValue: 0 }),
@@ -8937,49 +9156,9 @@ function findStorefrontThemePreset(primaryColor, accentColor) {
   ) ?? null;
 }
 
-// features/storefront/lib/storefront-settings.ts
-var STOREFRONT_DAYS = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday"
-];
-var EMPTY_STOREFRONT_HOURS = {
-  monday: "",
-  tuesday: "",
-  wednesday: "",
-  thursday: "",
-  friday: "",
-  saturday: "",
-  sunday: ""
-};
-function normalizeStorefrontHours(value) {
-  const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  return Object.fromEntries(
-    STOREFRONT_DAYS.map((day) => {
-      const raw = source[day];
-      const hours = typeof raw === "string" ? raw.trim() : "";
-      return [day, hours.length <= 40 ? hours : ""];
-    })
-  );
-}
-function storefrontHoursFromMetadata(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return { ...EMPTY_STOREFRONT_HOURS };
-  }
-  return normalizeStorefrontHours(
-    value.publicHours
-  );
-}
-function mergeStorefrontHoursMetadata(metadata, hours) {
-  const current = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
-  return { ...current, publicHours: hours };
-}
-
 // features/keystone/mutations/businessOperations.ts
+init_storefront_settings();
+init_pickup_slots();
 function boundedText(value, label, maximum) {
   const normalized = value.trim();
   if (!normalized || normalized.length > maximum) {
@@ -9034,6 +9213,14 @@ async function configureBusinessBrand(_root, args, context) {
       throw new Error(`${day} hours must be text up to 40 characters`);
     }
   }
+  const pickupLeadMinutes = args.input.pickupLeadMinutes ?? null;
+  if (pickupLeadMinutes !== null && (!Number.isInteger(pickupLeadMinutes) || pickupLeadMinutes < PICKUP_LEAD_LIMITS.min || pickupLeadMinutes > PICKUP_LEAD_LIMITS.max)) {
+    throw new Error(`Pickup lead time must be ${PICKUP_LEAD_LIMITS.min} to ${PICKUP_LEAD_LIMITS.max} minutes`);
+  }
+  const closedDates = args.input.closedDates == null ? null : parseClosedDates(args.input.closedDates);
+  if (args.input.closedDates != null && closedDates === null) {
+    throw new Error("Closed dates must be dates like 2026-12-25, separated by commas (60 at most)");
+  }
   return runIdempotentOperation({
     context,
     businessId: args.input.businessId,
@@ -9058,7 +9245,9 @@ async function configureBusinessBrand(_root, args, context) {
       postalCode,
       countryCode,
       phone,
-      publicHours
+      publicHours,
+      ...pickupLeadMinutes !== null ? { pickupLeadMinutes } : {},
+      ...closedDates !== null ? { closedDates } : {}
     },
     resourceType: "Business",
     action: "business.storefront.configure",
@@ -9101,9 +9290,12 @@ async function configureBusinessBrand(_root, args, context) {
           postalCode,
           countryCode: countryCode || "US",
           phone,
-          metadata: mergeStorefrontHoursMetadata(
-            store.metadata,
-            publicHours
+          metadata: mergePickupSettingsMetadata(
+            mergeStorefrontHoursMetadata(store.metadata, publicHours),
+            {
+              leadMinutes: pickupLeadMinutes ?? pickupSettingsFromMetadata(store.metadata).leadMinutes,
+              closedDates: closedDates ?? pickupSettingsFromMetadata(store.metadata).closedDates
+            }
           )
         }
       });
@@ -21314,6 +21506,8 @@ var import_node_crypto24 = require("node:crypto");
 var import_client14 = require("@prisma/client");
 
 // features/keystone/mutations/publicStorefrontProjection.ts
+init_pickup_slots();
+init_storefront_settings();
 function projectIdentity(settings) {
   const name = settings.brandName.trim();
   const tagline = settings.brandTagline.trim();
@@ -21471,7 +21665,8 @@ async function conveniencePublicStorefrontProjection(_root, _args, context) {
         countryCode: store.countryCode,
         phone: store.phone,
         timezone: store.timezone,
-        hours: storefrontHoursFromMetadata(store.metadata)
+        // A date the store marked closed reads "Closed" this week, so the open-now line and checkout agree.
+        hours: hoursWithClosedDates(storefrontHoursFromMetadata(store.metadata), store.timezone, pickupSettingsFromMetadata(store.metadata))
       },
       fuelPrices: store.fuelEnabled ? await currentFuelPrices(context, settings.id, store.id) : [],
       categories: categories.map((category) => ({
@@ -21585,9 +21780,9 @@ function assertProof(cart, token, userId) {
   const actual = Buffer.from(digest2(token), "hex");
   if (!/^[a-f0-9]{64}$/.test(token) || expected.length !== actual.length || !(0, import_node_crypto24.timingSafeEqual)(expected, actual)) throw new Error("Basket unavailable");
 }
-var basketSelection = { id: true, status: true, currencyCode: true, subtotalCents: true, taxCents: true, totalCents: true, lines: { select: { id: true, titleSnapshot: true, variantTitleSnapshot: true, quantity: true, unitPriceCents: true, subtotalCents: true, totalCents: true }, orderBy: { createdAt: "asc" }, take: 50 } };
+var basketSelection = { id: true, status: true, scheduledFor: true, currencyCode: true, subtotalCents: true, taxCents: true, totalCents: true, lines: { select: { id: true, titleSnapshot: true, variantTitleSnapshot: true, quantity: true, unitPriceCents: true, subtotalCents: true, totalCents: true }, orderBy: { createdAt: "asc" }, take: 50 } };
 function basketDto(cart) {
-  return { ...cart, lines: cart.lines.map((line) => ({ ...line, quantity: line.quantity.toString() })) };
+  return { ...cart, scheduledFor: cart.scheduledFor?.toISOString() ?? null, lines: cart.lines.map((line) => ({ ...line, quantity: line.quantity.toString() })) };
 }
 async function readBasket(db, id2) {
   return db.cart.findUnique({ where: { id: id2 }, select: basketSelection });
@@ -21713,10 +21908,12 @@ async function storefrontRewards(_root, _args, context) {
 async function storefrontHistory(_root, args, context) {
   const userId = await currentCustomerId(context.prisma, context);
   if (!userId) return [];
-  return (await context.prisma.sale.findMany({ where: { customerId: userId, ...args.saleId ? { id: args.saleId } : {} }, select: { id: true, receiptNumber: true, source: true, status: true, pickupStatus: true, completedAt: true, currencyCode: true, subtotalCents: true, discountCents: true, taxCents: true, totalCents: true, refundedCents: true, lines: { select: { titleSnapshot: true, variantTitleSnapshot: true, quantity: true, unitPriceCents: true, subtotalCents: true, totalCents: true }, take: 250 } }, orderBy: { completedAt: "desc" }, take: 50 })).map((sale) => ({ ...sale, completedAt: sale.completedAt?.toISOString() ?? null, lines: sale.lines.map((line) => ({ ...line, quantity: line.quantity.toString() })) }));
+  return (await context.prisma.sale.findMany({ where: { customerId: userId, ...args.saleId ? { id: args.saleId } : {} }, select: { id: true, receiptNumber: true, source: true, status: true, pickupStatus: true, scheduledFor: true, completedAt: true, currencyCode: true, subtotalCents: true, discountCents: true, taxCents: true, totalCents: true, refundedCents: true, lines: { select: { titleSnapshot: true, variantTitleSnapshot: true, quantity: true, unitPriceCents: true, subtotalCents: true, totalCents: true }, take: 250 } }, orderBy: { completedAt: "desc" }, take: 50 })).map((sale) => ({ ...sale, scheduledFor: sale.scheduledFor?.toISOString() ?? null, completedAt: sale.completedAt?.toISOString() ?? null, lines: sale.lines.map((line) => ({ ...line, quantity: line.quantity.toString() })) }));
 }
 
 // features/keystone/mutations/pickupOperations.ts
+init_storefront_settings();
+init_pickup_slots();
 var PROOF = /^[a-f0-9]{64}$/;
 var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function normalizeReceiptEmail(value) {
@@ -21872,6 +22069,18 @@ async function setStorefrontReceiptEmail(_root, args, context) {
   await context.prisma.cart.update({ where: { id: cartId }, data: { metadata: meta } });
   return { ok: true };
 }
+async function setStorefrontPickupTime(_root, args, context) {
+  const { cartId, token } = args.input;
+  if (!PROOF.test(token) || !CART_ID.test(cartId)) throw new Error("Basket unavailable");
+  const userId = await currentCustomerId(context.prisma, context);
+  const cart = await context.prisma.cart.findUnique({ where: { id: cartId }, include: { store: { select: { timezone: true, metadata: true } } } });
+  if (!cart || !cart.store || cart.status !== "open") throw new Error("Basket unavailable");
+  assertProof(cart, token, userId);
+  const checked = checkPickupTime(storefrontHoursFromMetadata(cart.store.metadata), cart.store.timezone, pickupSettingsFromMetadata(cart.store.metadata), args.input.scheduledFor ?? null);
+  if (!checked.ok) throw new import_graphql4.GraphQLError(checked.message, { extensions: { code: "BAD_USER_INPUT" } });
+  await context.prisma.cart.update({ where: { id: cartId }, data: { scheduledFor: checked.scheduledFor } });
+  return { ok: true, scheduledFor: checked.scheduledFor?.toISOString() ?? null };
+}
 async function releasePickupPaymentForEdit(context, cartId, token) {
   const cart = await context.prisma.cart.findUnique({ where: { id: cartId } });
   const payment = readPickupPayment(cart?.metadata);
@@ -21923,6 +22132,8 @@ async function postPickupSale(db, input) {
       customerId: cart.customerId,
       startedAt: cart.createdAt,
       completedAt: postingAt,
+      // The time the shopper chose at checkout. It is kept as chosen: the card is already charged.
+      scheduledFor: cart.scheduledFor,
       metadata: { onlinePickup: true, cartId: cart.id }
     }
   });
@@ -22173,10 +22384,10 @@ async function storefrontPickupOrder(_root, args, context) {
   if (!cart.saleId) return null;
   const sale = await context.prisma.sale.findUnique({
     where: { id: cart.saleId },
-    select: { id: true, receiptNumber: true, status: true, pickupStatus: true, currencyCode: true, totalCents: true, subtotalCents: true, refundedCents: true, taxCents: true, completedAt: true, lines: { select: { titleSnapshot: true, variantTitleSnapshot: true, quantity: true, subtotalCents: true, totalCents: true }, orderBy: { lineNumber: "asc" }, take: 100 } }
+    select: { id: true, receiptNumber: true, status: true, pickupStatus: true, scheduledFor: true, currencyCode: true, totalCents: true, subtotalCents: true, refundedCents: true, taxCents: true, completedAt: true, lines: { select: { titleSnapshot: true, variantTitleSnapshot: true, quantity: true, subtotalCents: true, totalCents: true }, orderBy: { lineNumber: "asc" }, take: 100 } }
   });
   if (!sale) return null;
-  return { ...sale, completedAt: sale.completedAt?.toISOString() ?? null, lines: sale.lines.map((line) => ({ ...line, quantity: line.quantity.toString() })) };
+  return { ...sale, scheduledFor: sale.scheduledFor?.toISOString() ?? null, completedAt: sale.completedAt?.toISOString() ?? null, lines: sale.lines.map((line) => ({ ...line, quantity: line.quantity.toString() })) };
 }
 async function markSalePickedUp(_root, args, context) {
   const session = requireSession(context);
@@ -22189,6 +22400,10 @@ async function markSalePickedUp(_root, args, context) {
   if (!updated.count) throw new import_graphql4.GraphQLError("This order changed; refresh and try again");
   return { saleId: sale.id, pickupStatus: "picked_up" };
 }
+
+// features/keystone/mutations/platformProjection.ts
+init_storefront_settings();
+init_pickup_slots();
 
 // features/keystone/lib/refundAccounting.ts
 function effectiveTenderRefundedCents(tenderAmountCents, legacySummaryCents, completedAllocationCents) {
@@ -25760,7 +25975,9 @@ async function conveniencePlatformProjection(_root, args, context) {
         phone: selectedBusiness.storefrontStore.phone,
         hours: storefrontHoursFromMetadata(
           selectedBusiness.storefrontStore.metadata
-        )
+        ),
+        pickupLeadMinutes: pickupSettingsFromMetadata(selectedBusiness.storefrontStore.metadata).leadMinutes,
+        closedDates: pickupSettingsFromMetadata(selectedBusiness.storefrontStore.metadata).closedDates.join(", ")
       } : null
     },
     businesses: businesses.map((business) => ({
@@ -29563,6 +29780,8 @@ function extendGraphqlSchema(baseSchema) {
         countryCode: String!
         phone: String!
         hours: JSON!
+        pickupLeadMinutes: Int!
+        closedDates: String!
       }
 
       type ConvenienceBrand {
@@ -29890,6 +30109,8 @@ function extendGraphqlSchema(baseSchema) {
         countryCode: String!
         phone: String!
         publicHours: JSON!
+        pickupLeadMinutes: Int
+        closedDates: String
         idempotencyKey: String!
       }
 
@@ -30932,6 +31153,11 @@ function extendGraphqlSchema(baseSchema) {
         token: String!
         email: String
       }
+      input StorefrontPickupTimeInput {
+        cartId: ID!
+        token: String!
+        scheduledFor: String
+      }
       input StorefrontBasketInput {
         cartId: ID!
         token: String!
@@ -30945,6 +31171,7 @@ function extendGraphqlSchema(baseSchema) {
         startStorefrontPickupPayment(input: StorefrontPickupInput!): JSON!
         settleStorefrontPickup(input: StorefrontPickupInput!): JSON!
         setStorefrontReceiptEmail(input: StorefrontReceiptEmailInput!): JSON!
+        setStorefrontPickupTime(input: StorefrontPickupTimeInput!): JSON!
         markSalePickedUp(saleId: ID!): JSON!
         revokeCurrentUserSessions: Boolean!
         recordOperationalHeartbeat(
@@ -31182,6 +31409,7 @@ function extendGraphqlSchema(baseSchema) {
         startStorefrontPickupPayment,
         settleStorefrontPickup,
         setStorefrontReceiptEmail,
+        setStorefrontPickupTime,
         markSalePickedUp,
         createPosCart,
         addPosCartLine,

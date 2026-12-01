@@ -65,6 +65,8 @@ export const Cart = list({
       ui: { itemView: { fieldMode: "hidden" }, listView: { fieldMode: "hidden" } },
     }),
     expiresAt: timestamp(),
+    // Online pickup: the pickup time the shopper chose at checkout. Empty means as soon as possible.
+    scheduledFor: timestamp(),
     lines: relationship({ ref: "CartLine.cart", many: true }),
     promotions: relationship({ ref: "Promotion", many: true }),
     sale: relationship({ ref: "Sale.cart" }),

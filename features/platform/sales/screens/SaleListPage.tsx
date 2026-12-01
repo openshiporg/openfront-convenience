@@ -24,6 +24,7 @@ type SaleRow = {
   receiptNumber: string;
   status: string;
   pickupStatus: string;
+  scheduledFor: string | null;
   source: string;
   totalCents: number;
   refundedCents: number;
@@ -65,32 +66,45 @@ async function loadToday(storeId: string | null, timeZone: string | null) {
   return { net: gross - refunded, refunded, voids: response.data.voids };
 }
 
-/** Paid online orders not yet handed over: the counter's pickup queue. */
-const WAITING_PICKUP = { status: { equals: "completed" }, pickupStatus: { equals: "ready_for_pickup" } };
+/**
+ * Paid online orders not yet handed over. An order placed ahead joins the counter's pickup queue
+ * 30 minutes before its pickup time, worked out when the page is read; until then it is listed
+ * as scheduled, out of the way of the orders that need bagging now.
+ */
+const PREP_MINUTES = 30;
+const NOT_HANDED_OVER = { status: { equals: "completed" }, pickupStatus: { equals: "ready_for_pickup" } };
+const queueStart = () => new Date(Date.now() + PREP_MINUTES * 60_000).toISOString();
+const waitingPickup = (from: string) => ({ AND: [NOT_HANDED_OVER, { OR: [{ scheduledFor: { equals: null } }, { scheduledFor: { lte: from } }] }] });
+const scheduledPickup = (from: string) => ({ AND: [NOT_HANDED_OVER, { scheduledFor: { gt: from } }] });
 
-async function loadWaitingCount(storeId: string | null) {
-  if (!storeId) return 0;
-  const response = await keystoneClient<{ count: number }>(
-    `query SalesWaitingPickup($where: SaleWhereInput!) { count: salesCount(where: $where) }`,
-    { where: { AND: [{ store: { id: { equals: storeId } } }, WAITING_PICKUP] } },
+async function loadPickupCounts(storeId: string | null, from: string) {
+  if (!storeId) return { waiting: 0, scheduled: 0 };
+  const store = { store: { id: { equals: storeId } } };
+  const response = await keystoneClient<{ waiting: number; scheduled: number }>(
+    `query SalesWaitingPickup($waiting: SaleWhereInput!, $scheduled: SaleWhereInput!) { waiting: salesCount(where: $waiting) scheduled: salesCount(where: $scheduled) }`,
+    { waiting: { AND: [store, waitingPickup(from)] }, scheduled: { AND: [store, scheduledPickup(from)] } },
   );
-  return response.success ? response.data.count : 0;
+  return response.success ? response.data : { waiting: 0, scheduled: 0 };
 }
 
 export async function SaleListPage({ searchParams }: { searchParams: PlatformSearch }) {
   const search = await searchParams;
   const scope = await getPlatformScope(search);
   const waitingOnly = search.pickup === "waiting";
+  const scheduledOnly = search.pickup === "scheduled";
+  const from = queueStart();
   const storeWhere = { store: { id: { equals: scope.storeId ?? "" } } };
-  const [result, today, waitingCount] = await Promise.all([loadPlatformList<SaleRow>({
+  const [result, today, pickup] = await Promise.all([loadPlatformList<SaleRow>({
     path: "sales",
     search,
-    scopeWhere: waitingOnly ? { AND: [storeWhere, WAITING_PICKUP] } : storeWhere,
+    scopeWhere: waitingOnly ? { AND: [storeWhere, waitingPickup(from)] } : scheduledOnly ? { AND: [storeWhere, scheduledPickup(from)] } : storeWhere,
     statuses: STATUSES,
-    selection: `id receiptNumber status pickupStatus source totalCents refundedCents currencyCode completedAt startedAt linesCount
+    selection: `id receiptNumber status pickupStatus scheduledFor source totalCents refundedCents currencyCode completedAt startedAt linesCount
       cashier { employeeNumber user { name } }
       tenders { method }`,
-  }), loadToday(scope.storeId, scope.timezone), loadWaitingCount(scope.storeId)]);
+  }), loadToday(scope.storeId, scope.timezone), loadPickupCounts(scope.storeId, from)]);
+  const waitingCount = pickup.waiting;
+  const scheduledCount = pickup.scheduled;
   const q = scopeQuery(scope);
   const openCount = result.statusCounts.open ?? 0;
   const money = (cents: number) => formatMoney(cents, scope.currencyCode);
@@ -105,9 +119,9 @@ export async function SaleListPage({ searchParams }: { searchParams: PlatformSea
           ]}
         />
       ) : null}
-      {openCount || waitingCount || waitingOnly ? (
+      {openCount || waitingCount || waitingOnly || scheduledCount || scheduledOnly ? (
         <section aria-labelledby="sales-queue" className="min-w-0">
-          <SectionTitle id="sales-queue" meta={openCount + waitingCount}>
+          <SectionTitle id="sales-queue" meta={openCount + waitingCount + scheduledCount}>
             Needs you
           </SectionTitle>
           {waitingCount || waitingOnly ? (
@@ -121,6 +135,19 @@ export async function SaleListPage({ searchParams }: { searchParams: PlatformSea
                 {waitingCount} online {waitingCount === 1 ? "order" : "orders"} paid, waiting for pickup
               </span>
               <span className="shrink-0 whitespace-nowrap text-[12px] text-muted-foreground underline underline-offset-2">{waitingOnly ? "Show all sales" : "Show pickup queue"}</span>
+            </Link>
+          ) : null}
+          {scheduledCount || scheduledOnly ? (
+            <Link
+              href={`/dashboard/platform/sales${scheduledOnly ? q : scopeQuery(scope, { pickup: "scheduled" })}`}
+              aria-current={scheduledOnly ? "true" : undefined}
+              className="flex min-h-11 min-w-0 items-center justify-between gap-3 border-b py-2 text-[13px] hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <span className="inline-flex items-baseline gap-2 font-medium text-foreground">
+                <Dot tone="muted" />
+                {scheduledCount} online {scheduledCount === 1 ? "order" : "orders"} paid, scheduled for a later pickup
+              </span>
+              <span className="shrink-0 whitespace-nowrap text-[12px] text-muted-foreground underline underline-offset-2">{scheduledOnly ? "Show all sales" : "Show scheduled"}</span>
             </Link>
           ) : null}
           {openCount ? <Link
@@ -198,10 +225,17 @@ export async function SaleListPage({ searchParams }: { searchParams: PlatformSea
               </Td>
               <Td>
                 {sale.status === "completed" && sale.pickupStatus === "ready_for_pickup" ? (
-                  <span className="inline-flex items-baseline gap-2 whitespace-nowrap text-[13px]">
-                    <Dot tone="warn" />
-                    Waiting for pickup
-                  </span>
+                  sale.scheduledFor ? (
+                    <span className="inline-flex items-baseline gap-2 whitespace-nowrap text-[13px]">
+                      <Dot tone={sale.scheduledFor > from ? "muted" : "warn"} />
+                      Pickup {formatWhen(sale.scheduledFor, scope.timezone)}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-baseline gap-2 whitespace-nowrap text-[13px]">
+                      <Dot tone="warn" />
+                      Waiting for pickup
+                    </span>
+                  )
                 ) : (
                   <StatusText status={sale.status} />
                 )}

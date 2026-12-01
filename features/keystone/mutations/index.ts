@@ -138,7 +138,7 @@ import {
   transitionInventoryTransfer,
 } from "./transferOperations";
 import redirectToInit from "./redirectToInit";
-import { markSalePickedUp, startStorefrontPickupPayment, settleStorefrontPickup, setStorefrontReceiptEmail, storefrontPickupOrder } from "./pickupOperations";
+import { markSalePickedUp, startStorefrontPickupPayment, settleStorefrontPickup, setStorefrontPickupTime, setStorefrontReceiptEmail, storefrontPickupOrder } from "./pickupOperations";
 import { storefrontCatalog, storefrontBasket, updateStorefrontBasket, storefrontHistory, storefrontRewards } from "./storefrontOperations";
 
 const graphql = String.raw;
@@ -211,6 +211,8 @@ export function extendGraphqlSchema(baseSchema: GraphQLSchema) {
         countryCode: String!
         phone: String!
         hours: JSON!
+        pickupLeadMinutes: Int!
+        closedDates: String!
       }
 
       type ConvenienceBrand {
@@ -538,6 +540,8 @@ export function extendGraphqlSchema(baseSchema: GraphQLSchema) {
         countryCode: String!
         phone: String!
         publicHours: JSON!
+        pickupLeadMinutes: Int
+        closedDates: String
         idempotencyKey: String!
       }
 
@@ -1580,6 +1584,11 @@ export function extendGraphqlSchema(baseSchema: GraphQLSchema) {
         token: String!
         email: String
       }
+      input StorefrontPickupTimeInput {
+        cartId: ID!
+        token: String!
+        scheduledFor: String
+      }
       input StorefrontBasketInput {
         cartId: ID!
         token: String!
@@ -1593,6 +1602,7 @@ export function extendGraphqlSchema(baseSchema: GraphQLSchema) {
         startStorefrontPickupPayment(input: StorefrontPickupInput!): JSON!
         settleStorefrontPickup(input: StorefrontPickupInput!): JSON!
         setStorefrontReceiptEmail(input: StorefrontReceiptEmailInput!): JSON!
+        setStorefrontPickupTime(input: StorefrontPickupTimeInput!): JSON!
         markSalePickedUp(saleId: ID!): JSON!
         revokeCurrentUserSessions: Boolean!
         recordOperationalHeartbeat(
@@ -1833,6 +1843,7 @@ export function extendGraphqlSchema(baseSchema: GraphQLSchema) {
         startStorefrontPickupPayment,
         settleStorefrontPickup,
         setStorefrontReceiptEmail,
+        setStorefrontPickupTime,
         markSalePickedUp,
         createPosCart,
         addPosCartLine,

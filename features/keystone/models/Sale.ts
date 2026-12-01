@@ -52,6 +52,8 @@ export const Sale = list({
       defaultValue: "none",
       validation: { isRequired: true },
     }),
+    // Online pickup: the pickup time the shopper chose. Empty means as soon as possible.
+    scheduledFor: timestamp({ ui: { description: "Pickup time the customer chose. Empty means as soon as possible." } }),
     currencyCode: currencyCodeField(),
     subtotalCents: centsField(),
     discountCents: centsField({ defaultValue: 0 }),

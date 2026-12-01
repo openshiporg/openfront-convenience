@@ -73,6 +73,8 @@ export type PlatformProjection = {
       countryCode: string;
       phone: string;
       hours: Record<string, string>;
+      pickupLeadMinutes: number;
+      closedDates: string;
     } | null;
   } | null;
   businesses: PlatformOption[];
@@ -380,7 +382,7 @@ export async function getPlatformProjection(
           storefrontStatus
           store {
             id name addressLine1 addressLine2 city stateProvince postalCode
-            countryCode phone hours
+            countryCode phone hours pickupLeadMinutes closedDates
           }
         }
         businesses { id label detail }

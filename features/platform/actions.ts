@@ -258,6 +258,9 @@ export async function configureBusinessBrandAction(formData: FormData) {
         saturday: field(formData, "hoursSaturday"),
         sunday: field(formData, "hoursSunday"),
       },
+      // Sent only by a form that has the fields, so an older page keeps what is saved.
+      ...(formData.has("pickupLeadMinutes") ? { pickupLeadMinutes: Number(rawField(formData, "pickupLeadMinutes") || "0") } : {}),
+      ...(formData.has("closedDates") ? { closedDates: rawField(formData, "closedDates") } : {}),
     },
     ["/"],
   );

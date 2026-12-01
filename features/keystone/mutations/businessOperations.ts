@@ -12,6 +12,12 @@ import {
   normalizeStorefrontHours,
   STOREFRONT_DAYS,
 } from "../../storefront/lib/storefront-settings";
+import {
+  mergePickupSettingsMetadata,
+  parseClosedDates,
+  pickupSettingsFromMetadata,
+  PICKUP_LEAD_LIMITS,
+} from "../../storefront/lib/pickup-slots";
 import { runIdempotentOperation } from "./operationRunner";
 import type { OperationResult } from "./cashOperations";
 
@@ -52,6 +58,8 @@ export async function configureBusinessBrand(
       countryCode: string;
       phone: string;
       publicHours: unknown;
+      pickupLeadMinutes?: number | null;
+      closedDates?: string | null;
       idempotencyKey: string;
     };
   },
@@ -114,6 +122,17 @@ export async function configureBusinessBrand(
     }
   }
 
+  // Online pickup: how long an order takes to put together, and dates the store is closed.
+  // Left out by an older caller, both keep what the store already has.
+  const pickupLeadMinutes = args.input.pickupLeadMinutes ?? null;
+  if (pickupLeadMinutes !== null && (!Number.isInteger(pickupLeadMinutes) || pickupLeadMinutes < PICKUP_LEAD_LIMITS.min || pickupLeadMinutes > PICKUP_LEAD_LIMITS.max)) {
+    throw new Error(`Pickup lead time must be ${PICKUP_LEAD_LIMITS.min} to ${PICKUP_LEAD_LIMITS.max} minutes`);
+  }
+  const closedDates = args.input.closedDates == null ? null : parseClosedDates(args.input.closedDates);
+  if (args.input.closedDates != null && closedDates === null) {
+    throw new Error("Closed dates must be dates like 2026-12-25, separated by commas (60 at most)");
+  }
+
   return runIdempotentOperation({
     context,
     businessId: args.input.businessId,
@@ -139,6 +158,8 @@ export async function configureBusinessBrand(
       countryCode,
       phone,
       publicHours,
+      ...(pickupLeadMinutes !== null ? { pickupLeadMinutes } : {}),
+      ...(closedDates !== null ? { closedDates } : {}),
     },
     resourceType: "Business",
     action: "business.storefront.configure",
@@ -183,9 +204,12 @@ export async function configureBusinessBrand(
           postalCode,
           countryCode: countryCode || "US",
           phone,
-          metadata: mergeStorefrontHoursMetadata(
-            store.metadata,
-            publicHours,
+          metadata: mergePickupSettingsMetadata(
+            mergeStorefrontHoursMetadata(store.metadata, publicHours),
+            {
+              leadMinutes: pickupLeadMinutes ?? pickupSettingsFromMetadata(store.metadata).leadMinutes,
+              closedDates: closedDates ?? pickupSettingsFromMetadata(store.metadata).closedDates,
+            },
           ) as Prisma.InputJsonValue,
         },
       });

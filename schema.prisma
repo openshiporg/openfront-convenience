@@ -1830,6 +1830,7 @@ model Cart {
   priceBookId               String?           @map("priceBook")
   guestTokenDigest          String            @default("")
   expiresAt                 DateTime?
+  scheduledFor              DateTime?
   lines                     CartLine[]        @relation("CartLine_cart")
   promotions                Promotion[]       @relation("Cart_promotions")
   sale                      Sale?             @relation("Cart_sale", fields: [saleId], references: [id])
@@ -1903,6 +1904,7 @@ model Sale {
   source                       SaleSourceType
   status                       SaleStatusType        @default(open)
   pickupStatus                 SalePickupStatusType  @default(none)
+  scheduledFor                 DateTime?
   currencyCode                 String                @default("USD")
   subtotalCents                Int
   discountCents                Int                   @default(0)

@@ -4,11 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { loadStripe, type Stripe } from "@stripe/stripe-js";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 
-import { saveReceiptEmail, settlePickup, startPickupPayment } from "../actions";
+import { savePickupTime, saveReceiptEmail, settlePickup, startPickupPayment } from "../actions";
 
 type Started = { clientSecret: string; publishableKey: string; paymentId: string };
 
-function PayForm({ total, defaultEmail, onPaid }: { total: string; defaultEmail: string; onPaid: () => void }) {
+function PayForm({ total, defaultEmail, scheduledFor, onTimeRejected, onPaid }: { total: string; defaultEmail: string; scheduledFor: string; onTimeRejected?: () => void; onPaid: () => void }) {
   const stripe = useStripe();
   const elements = useElements();
   const [busy, setBusy] = useState(false);
@@ -24,6 +24,14 @@ function PayForm({ total, defaultEmail, onPaid }: { total: string; defaultEmail:
     if (!saved.ok) {
       setMessage(saved.message);
       setBusy(false);
+      return;
+    }
+    // The pickup time too: the server checks it against the store's hours, so a time that has passed stops here.
+    const timed = await savePickupTime(scheduledFor);
+    if (!timed.ok) {
+      setMessage(timed.message);
+      setBusy(false);
+      onTimeRejected?.();
       return;
     }
     const { error, paymentIntent } = await stripe.confirmPayment({ elements, redirect: "if_required", confirmParams: { return_url: `${window.location.origin}/checkout` } });
@@ -58,7 +66,7 @@ function PayForm({ total, defaultEmail, onPaid }: { total: string; defaultEmail:
   );
 }
 
-export function PickupPayment({ total, defaultEmail = "" }: { total: string; defaultEmail?: string }) {
+export function PickupPayment({ total, defaultEmail = "", scheduledFor = "", onTimeRejected }: { total: string; defaultEmail?: string; scheduledFor?: string; onTimeRejected?: () => void }) {
   const [started, setStarted] = useState<Started | null>(null);
   const [error, setError] = useState("");
   const stripePromise = useRef<Promise<Stripe | null> | null>(null);
@@ -87,7 +95,7 @@ export function PickupPayment({ total, defaultEmail = "" }: { total: string; def
   if (!started || !stripePromise.current) return <p role="status" className="sf-empty"><span className="sf-dot" data-tone="muted" aria-hidden="true" />Preparing secure payment…</p>;
   return (
     <Elements stripe={stripePromise.current} options={{ clientSecret: started.clientSecret }}>
-      <PayForm total={total} defaultEmail={defaultEmail} onPaid={() => window.location.assign("/checkout/complete")} />
+      <PayForm total={total} defaultEmail={defaultEmail} scheduledFor={scheduledFor} onTimeRejected={onTimeRejected} onPaid={() => window.location.assign("/checkout/complete")} />
     </Elements>
   );
 }

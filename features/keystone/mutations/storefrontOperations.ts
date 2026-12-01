@@ -101,8 +101,8 @@ export function assertProof(cart: { source: string; customerId: string | null; g
   const actual = Buffer.from(digest(token), "hex");
   if (!/^[a-f0-9]{64}$/.test(token) || expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw new Error("Basket unavailable");
 }
-const basketSelection = { id: true, status: true, currencyCode: true, subtotalCents: true, taxCents: true, totalCents: true, lines: { select: { id: true, titleSnapshot: true, variantTitleSnapshot: true, quantity: true, unitPriceCents: true, subtotalCents: true, totalCents: true }, orderBy: { createdAt: "asc" as const }, take: 50 } };
-function basketDto(cart: NonNullable<Awaited<ReturnType<typeof readBasket>>>) { return { ...cart, lines: cart.lines.map(line => ({ ...line, quantity: line.quantity.toString() })) }; }
+const basketSelection = { id: true, status: true, scheduledFor: true, currencyCode: true, subtotalCents: true, taxCents: true, totalCents: true, lines: { select: { id: true, titleSnapshot: true, variantTitleSnapshot: true, quantity: true, unitPriceCents: true, subtotalCents: true, totalCents: true }, orderBy: { createdAt: "asc" as const }, take: 50 } };
+function basketDto(cart: NonNullable<Awaited<ReturnType<typeof readBasket>>>) { return { ...cart, scheduledFor: cart.scheduledFor?.toISOString() ?? null, lines: cart.lines.map(line => ({ ...line, quantity: line.quantity.toString() })) }; }
 async function readBasket(db: Prisma.TransactionClient, id: string) { return db.cart.findUnique({ where: { id }, select: basketSelection }); }
 
 export async function storefrontBasket(_root: unknown, args: { cartId: string; token: string }, context: Context) {
@@ -234,5 +234,5 @@ export async function storefrontHistory(_root: unknown, args: { saleId?: string 
   const userId = await currentCustomerId(context.prisma, context);
   if (!userId) return [];
   // Never claim receipts by an unverified email or accept a client customerId.
-  return (await context.prisma.sale.findMany({ where: { customerId: userId, ...(args.saleId ? { id: args.saleId } : {}) }, select: { id: true, receiptNumber: true, source: true, status: true, pickupStatus: true, completedAt: true, currencyCode: true, subtotalCents: true, discountCents: true, taxCents: true, totalCents: true, refundedCents: true, lines: { select: { titleSnapshot: true, variantTitleSnapshot: true, quantity: true, unitPriceCents: true, subtotalCents: true, totalCents: true }, take: 250 } }, orderBy: { completedAt: "desc" }, take: 50 })).map(sale => ({ ...sale, completedAt: sale.completedAt?.toISOString() ?? null, lines: sale.lines.map(line => ({ ...line, quantity: line.quantity.toString() })) }));
+  return (await context.prisma.sale.findMany({ where: { customerId: userId, ...(args.saleId ? { id: args.saleId } : {}) }, select: { id: true, receiptNumber: true, source: true, status: true, pickupStatus: true, scheduledFor: true, completedAt: true, currencyCode: true, subtotalCents: true, discountCents: true, taxCents: true, totalCents: true, refundedCents: true, lines: { select: { titleSnapshot: true, variantTitleSnapshot: true, quantity: true, unitPriceCents: true, subtotalCents: true, totalCents: true }, take: 250 } }, orderBy: { completedAt: "desc" }, take: 50 })).map(sale => ({ ...sale, scheduledFor: sale.scheduledFor?.toISOString() ?? null, completedAt: sale.completedAt?.toISOString() ?? null, lines: sale.lines.map(line => ({ ...line, quantity: line.quantity.toString() })) }));
 }

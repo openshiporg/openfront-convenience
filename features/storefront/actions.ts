@@ -154,6 +154,14 @@ export async function saveReceiptEmail(email: string): Promise<{ ok: true } | { 
   if (!result.success) return { ok: false, message: result.error || "Enter a valid email address" };
   return { ok: true };
 }
+/** Saves the pickup time chosen at checkout ("" = as soon as possible). The server checks it against the store's hours. */
+export async function savePickupTime(scheduledFor: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  const proof = await basketProof();
+  if (!proof) return { ok: false, message: "Your cart is empty" };
+  const result = await keystoneClient<{ setStorefrontPickupTime: { ok: boolean } }>(`mutation PickupTime($input: StorefrontPickupTimeInput!) { setStorefrontPickupTime(input: $input) }`, { input: { ...proof, scheduledFor: scheduledFor || null } });
+  if (!result.success) return { ok: false, message: result.error || "Choose a pickup time" };
+  return { ok: true };
+}
 /** Confirms the payment with the provider and posts the order. Safe to call again. */
 export async function settlePickup(): Promise<{ state: "paid" | "processing" | "unpaid" | "error"; message?: string }> {
   const proof = await basketProof();

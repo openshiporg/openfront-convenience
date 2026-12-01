@@ -2,6 +2,7 @@ import type { Context } from ".keystone/types";
 
 import { reconcileOpenPickupPayments } from "./pickupOperations";
 import { storefrontHoursFromMetadata } from "../../storefront/lib/storefront-settings";
+import { pickupSettingsFromMetadata } from "../../storefront/lib/pickup-slots";
 import { effectiveTenderRefundedCents } from "../lib/refundAccounting";
 import { normalizePurchasingVariantSearch } from "../lib/purchasingSelectorSearch";
 import { normalizePurchasingVendorItemSearch } from "../lib/purchasingVendorItemSearch";
@@ -99,6 +100,8 @@ type Projection = {
       countryCode: string;
       phone: string;
       hours: ReturnType<typeof storefrontHoursFromMetadata>;
+      pickupLeadMinutes: number;
+      closedDates: string;
     } | null;
   } | null;
   businesses: Option[];
@@ -3549,6 +3552,8 @@ export async function conveniencePlatformProjection(
             hours: storefrontHoursFromMetadata(
               selectedBusiness.storefrontStore.metadata,
             ),
+            pickupLeadMinutes: pickupSettingsFromMetadata(selectedBusiness.storefrontStore.metadata).leadMinutes,
+            closedDates: pickupSettingsFromMetadata(selectedBusiness.storefrontStore.metadata).closedDates.join(", "),
           }
         : null,
     },

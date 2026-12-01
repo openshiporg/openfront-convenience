@@ -1,5 +1,6 @@
 import type { Context } from ".keystone/types";
 import { sanitizeStoreLogoSvg } from "../../lib/sanitize-store-logo";
+import { hoursWithClosedDates, pickupSettingsFromMetadata } from "../../storefront/lib/pickup-slots";
 import { normalizeStoreLogoColor } from "../../platform/store-settings/lib/store-logo";
 
 import {
@@ -246,7 +247,8 @@ export async function conveniencePublicStorefrontProjection(
         countryCode: store.countryCode,
         phone: store.phone,
         timezone: store.timezone,
-        hours: storefrontHoursFromMetadata(store.metadata),
+        // A date the store marked closed reads "Closed" this week, so the open-now line and checkout agree.
+        hours: hoursWithClosedDates(storefrontHoursFromMetadata(store.metadata), store.timezone, pickupSettingsFromMetadata(store.metadata)),
       },
       fuelPrices: store.fuelEnabled ? await currentFuelPrices(context, settings.id, store.id) : [],
       categories: categories.map((category) => ({

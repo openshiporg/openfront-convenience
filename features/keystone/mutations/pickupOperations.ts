@@ -20,6 +20,8 @@ import { consumeInventoryLots } from "./inventoryPosting";
 import { assertProof, currentCustomerId, ensureCustomerLoyaltyAccount, publishedStore } from "./storefrontOperations";
 import { assertStorePermission, type Session } from "../access";
 import { requireSession } from "./operationRunner";
+import { storefrontHoursFromMetadata } from "../../storefront/lib/storefront-settings";
+import { checkPickupTime, groupPickupSlots, pickupOpenNow, pickupSettingsFromMetadata, pickupSlots, timeZoneName } from "../../storefront/lib/pickup-slots";
 
 // Online pickup orders. A storefront Cart is the order; settling it posts an
 // ordinary Sale + Tender (providerPaymentId = the Stripe pi_…), so store-day
@@ -207,6 +209,38 @@ export async function setStorefrontReceiptEmail(_root: unknown, args: { input: {
   return { ok: true };
 }
 
+/** What the checkout offers for the pickup time: "as soon as possible" while open, and the times that can be chosen. */
+export function pickupTimesForStore(store: { timezone: string | null; metadata: unknown }, now = new Date()) {
+  const hours = storefrontHoursFromMetadata(store.metadata);
+  const settings = pickupSettingsFromMetadata(store.metadata);
+  const slots = pickupSlots(hours, store.timezone, settings, now);
+  return {
+    openNow: pickupOpenNow(hours, store.timezone, settings, now),
+    leadMinutes: settings.leadMinutes,
+    timeZone: store.timezone || "UTC",
+    timeZoneName: timeZoneName(store.timezone, now),
+    groups: groupPickupSlots(slots, store.timezone, now),
+  };
+}
+
+/**
+ * Saves the pickup time on the shopper's own open basket, just before the card is charged.
+ * Empty means as soon as possible, which a closed store does not take: the shopper picks a time instead.
+ */
+export async function setStorefrontPickupTime(_root: unknown, args: { input: { cartId: string; token: string; scheduledFor?: string | null } }, context: Context) {
+  const { cartId, token } = args.input;
+  if (!PROOF.test(token) || !CART_ID.test(cartId)) throw new Error("Basket unavailable");
+  const userId = await currentCustomerId(context.prisma, context);
+  const cart = await context.prisma.cart.findUnique({ where: { id: cartId }, include: { store: { select: { timezone: true, metadata: true } } } });
+  if (!cart || !cart.store || cart.status !== "open") throw new Error("Basket unavailable");
+  assertProof(cart, token, userId);
+  const checked = checkPickupTime(storefrontHoursFromMetadata(cart.store.metadata), cart.store.timezone, pickupSettingsFromMetadata(cart.store.metadata), args.input.scheduledFor ?? null);
+  // BAD_USER_INPUT so the shopper sees this message instead of a masked server error.
+  if (!checked.ok) throw new GraphQLError(checked.message, { extensions: { code: "BAD_USER_INPUT" } });
+  await context.prisma.cart.update({ where: { id: cartId }, data: { scheduledFor: checked.scheduledFor } });
+  return { ok: true, scheduledFor: checked.scheduledFor?.toISOString() ?? null };
+}
+
 /** Called before any basket edit: an unpaid payment attempt is cancelled, a paid basket is frozen. */
 export async function releasePickupPaymentForEdit(context: Context, cartId: string, token: string) {
   const cart = await context.prisma.cart.findUnique({ where: { id: cartId } });
@@ -259,6 +293,8 @@ export async function postPickupSale(db: Prisma.TransactionClient, input: PostIn
       source: "storefront", status: "completed", pickupStatus: "ready_for_pickup", currencyCode: cart.currencyCode,
       subtotalCents, discountCents, taxCents, roundingCents: 0, totalCents: cart.totalCents, refundedCents: 0,
       customerId: cart.customerId, startedAt: cart.createdAt, completedAt: postingAt,
+      // The time the shopper chose at checkout. It is kept as chosen: the card is already charged.
+      scheduledFor: cart.scheduledFor,
       metadata: { onlinePickup: true, cartId: cart.id },
     },
   });
@@ -471,10 +507,10 @@ export async function storefrontPickupOrder(_root: unknown, args: { cartId: stri
   if (!cart.saleId) return null;
   const sale = await context.prisma.sale.findUnique({
     where: { id: cart.saleId },
-    select: { id: true, receiptNumber: true, status: true, pickupStatus: true, currencyCode: true, totalCents: true, subtotalCents: true, refundedCents: true, taxCents: true, completedAt: true, lines: { select: { titleSnapshot: true, variantTitleSnapshot: true, quantity: true, subtotalCents: true, totalCents: true }, orderBy: { lineNumber: "asc" }, take: 100 } },
+    select: { id: true, receiptNumber: true, status: true, pickupStatus: true, scheduledFor: true, currencyCode: true, totalCents: true, subtotalCents: true, refundedCents: true, taxCents: true, completedAt: true, lines: { select: { titleSnapshot: true, variantTitleSnapshot: true, quantity: true, subtotalCents: true, totalCents: true }, orderBy: { lineNumber: "asc" }, take: 100 } },
   });
   if (!sale) return null;
-  return { ...sale, completedAt: sale.completedAt?.toISOString() ?? null, lines: sale.lines.map((line) => ({ ...line, quantity: line.quantity.toString() })) };
+  return { ...sale, scheduledFor: sale.scheduledFor?.toISOString() ?? null, completedAt: sale.completedAt?.toISOString() ?? null, lines: sale.lines.map((line) => ({ ...line, quantity: line.quantity.toString() })) };
 }
 
 /** Staff hand an online pickup order over at the counter. Only a paid, ready order moves; repeating is a no-op. */

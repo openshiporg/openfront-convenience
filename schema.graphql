@@ -5212,6 +5212,7 @@ type Cart {
   priceBook: PriceBook
   guestTokenDigest: String
   expiresAt: DateTime
+  scheduledFor: DateTime
   lines(where: CartLineWhereInput! = {}, orderBy: [CartLineOrderByInput!]! = [], take: Int, skip: Int! = 0, cursor: CartLineWhereUniqueInput): [CartLine!]
   linesCount(where: CartLineWhereInput! = {}): Int
   promotions(where: PromotionWhereInput! = {}, orderBy: [PromotionOrderByInput!]! = [], take: Int, skip: Int! = 0, cursor: PromotionWhereUniqueInput): [Promotion!]
@@ -5267,6 +5268,7 @@ input CartWhereInput {
   loyaltyAccount: LoyaltyAccountWhereInput
   priceBook: PriceBookWhereInput
   expiresAt: DateTimeNullableFilter
+  scheduledFor: DateTimeNullableFilter
   lines: CartLineManyRelationFilter
   promotions: PromotionManyRelationFilter
   sale: SaleWhereInput
@@ -5313,6 +5315,7 @@ input CartOrderByInput {
   loyaltyPointsToRedeem: OrderDirection
   loyaltyRedemptionCents: OrderDirection
   expiresAt: OrderDirection
+  scheduledFor: OrderDirection
   createdAt: OrderDirection
   updatedAt: OrderDirection
 }
@@ -5442,6 +5445,7 @@ type Sale {
   source: SaleSourceType
   status: SaleStatusType
   pickupStatus: SalePickupStatusType
+  scheduledFor: DateTime
   currencyCode: String
   subtotalCents: Int
   discountCents: Int
@@ -5516,6 +5520,7 @@ input SaleWhereInput {
   source: SaleSourceTypeNullableFilter
   status: SaleStatusTypeNullableFilter
   pickupStatus: SalePickupStatusTypeNullableFilter
+  scheduledFor: DateTimeNullableFilter
   currencyCode: StringFilter
   subtotalCents: IntFilter
   discountCents: IntFilter
@@ -5600,6 +5605,7 @@ input SaleOrderByInput {
   source: OrderDirection
   status: OrderDirection
   pickupStatus: OrderDirection
+  scheduledFor: OrderDirection
   currencyCode: OrderDirection
   subtotalCents: OrderDirection
   discountCents: OrderDirection
@@ -9262,6 +9268,7 @@ type Mutation {
   startStorefrontPickupPayment(input: StorefrontPickupInput!): JSON!
   settleStorefrontPickup(input: StorefrontPickupInput!): JSON!
   setStorefrontReceiptEmail(input: StorefrontReceiptEmailInput!): JSON!
+  setStorefrontPickupTime(input: StorefrontPickupTimeInput!): JSON!
   markSalePickedUp(saleId: ID!): JSON!
   revokeCurrentUserSessions: Boolean!
   recordOperationalHeartbeat(input: RecordOperationalHeartbeatInput!): OperationalHeartbeatResult!
@@ -9857,6 +9864,8 @@ type ConvenienceStorefrontLocation {
   countryCode: String!
   phone: String!
   hours: JSON!
+  pickupLeadMinutes: Int!
+  closedDates: String!
 }
 
 type ConvenienceBrand {
@@ -10184,6 +10193,8 @@ input ConfigureBusinessBrandInput {
   countryCode: String!
   phone: String!
   publicHours: JSON!
+  pickupLeadMinutes: Int
+  closedDates: String
   idempotencyKey: String!
 }
 
@@ -11226,6 +11237,12 @@ input StorefrontReceiptEmailInput {
   cartId: ID!
   token: String!
   email: String
+}
+
+input StorefrontPickupTimeInput {
+  cartId: ID!
+  token: String!
+  scheduledFor: String
 }
 
 input StorefrontBasketInput {

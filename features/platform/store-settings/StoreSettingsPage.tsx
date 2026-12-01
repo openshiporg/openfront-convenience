@@ -123,6 +123,31 @@ export async function StoreSettingsPage({
                   />
                 ))}
               </div>
+              <div className={section}>
+                <h2 className={heading}>Online pickup</h2>
+                <p className="text-[13px] leading-5 text-muted-foreground sm:col-span-2">
+                  Shoppers order for as soon as possible while you are open, or choose a pickup time inside the hours above for today or the next six days. While you are closed they choose a time after you next open.
+                </p>
+                <TextField
+                  label="Minutes to get an order ready"
+                  name="pickupLeadMinutes"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={240}
+                  step={1}
+                  required
+                  defaultValue={String(store?.pickupLeadMinutes ?? 15)}
+                />
+                <TextField
+                  label="Closed dates"
+                  name="closedDates"
+                  defaultValue={store?.closedDates ?? ""}
+                  maxLength={700}
+                  placeholder="e.g. 2026-12-25, 2027-01-01"
+                  className="font-mono placeholder:font-sans"
+                />
+              </div>
             </FormGrid>
           </section>
           <aside className={`${wellClass} xl:sticky xl:top-4`} aria-label="Storefront preview">
