@@ -575,6 +575,64 @@ export default async function onboardConvenienceBusiness(
             metadata: { demo: true },
           },
         });
+        // Shelf items start with stock on the sales floor, so the shop can sell them on day one.
+        // Items made in store are not stock-tracked. Skipped when a stock level already exists.
+        if (!productSeed.preparedFood && productSeed.openingQuantity > 0) {
+          const stockLookupKey = `${salesFloor.id}:${variant.id}`;
+          const existingStock = await transaction.stockLevel.findUnique({ where: { lookupKey: stockLookupKey } });
+          if (!existingStock) {
+            const openingQuantity = `${productSeed.openingQuantity}.0000`;
+            const openedAt = new Date();
+            const openingStock = await transaction.stockLevel.create({
+              data: {
+                businessId: business.id,
+                storeId: store.id,
+                locationId: salesFloor.id,
+                variantId: variant.id,
+                lookupKey: stockLookupKey,
+                onHandQuantity: openingQuantity,
+                reservedQuantity: "0.0000",
+                parQuantity: "0.0000",
+                reorderPoint: "0.0000",
+                reorderQuantity: "0.0000",
+              },
+            });
+            const openingLot = await transaction.inventoryLot.create({
+              data: {
+                businessId: business.id,
+                storeId: store.id,
+                locationId: salesFloor.id,
+                variantId: variant.id,
+                lotNumber: "OPENING",
+                lookupKey: `${salesFloor.id}:${variant.id}:OPENING`,
+                quantityReceived: openingQuantity,
+                quantityRemaining: openingQuantity,
+                unitCostCents: productSeed.openingUnitCostCents,
+                receivedAt: openedAt,
+                status: "active",
+                metadata: { source: "onboarding" },
+              },
+            });
+            await transaction.inventoryLedgerEntry.create({
+              data: {
+                businessId: business.id,
+                storeId: store.id,
+                stockLevelId: openingStock.id,
+                locationId: salesFloor.id,
+                variantId: variant.id,
+                lotId: openingLot.id,
+                type: "opening_balance",
+                quantityDelta: openingQuantity,
+                balanceAfter: openingQuantity,
+                unitCostCents: productSeed.openingUnitCostCents,
+                reason: "Opening stock",
+                sourceType: "Onboarding",
+                actorId: employee.id,
+                occurredAt: openedAt,
+              },
+            });
+          }
+        }
       }
     }
     await transaction.loyaltyProgram.upsert({
