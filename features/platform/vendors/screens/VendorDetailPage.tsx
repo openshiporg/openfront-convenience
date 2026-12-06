@@ -50,7 +50,7 @@ export async function VendorDetailPage({ params, searchParams }: { params: Promi
   const money = (cents: number | null | undefined, currency?: string) => formatMoney(cents ?? 0, currency ?? scope.currencyCode);
   const variantOptions = response.data.productVariants.map((variant) => ({
     id: variant.id,
-    label: variant.product?.title ? `${variant.product.title} — ${variant.title}` : variant.title,
+    label: variant.product?.title ? `${variant.product.title}, ${variant.title}` : variant.title,
     detail: variant.sku,
   }));
   const closed = ["received", "cancelled"];
@@ -149,7 +149,7 @@ export async function VendorDetailPage({ params, searchParams }: { params: Promi
             <Td className={monoCellClass}>{item.vendorSku}</Td>
             <Td>
               <Link className={cellLinkClass} href={`/dashboard/platform/products/${item.variant?.product?.id ?? ""}${q}`}>
-                {[item.variant?.product?.title ?? "Item", item.variant?.title].filter(Boolean).join(" — ")}
+                {[item.variant?.product?.title ?? "Item", item.variant?.title].filter(Boolean).join(", ")}
               </Link>
             </Td>
             <Td priority={2} className={monoCellClass}>

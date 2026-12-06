@@ -42,7 +42,7 @@ export function CheckoutDock({ basket }: { basket: Basket | null }) {
         <span className="sf-num">{count}</span> {count === 1 ? "Item" : "Items"}
       </span>
       <Link href="/checkout" className="sf-btn sf-dock__go">
-        Checkout — <span className="sf-num">{money(basket.totalCents, basket.currencyCode)}</span>
+        Checkout · <span className="sf-num">{money(basket.totalCents, basket.currencyCode)}</span>
       </Link>
       <span className="sf-dock__note">Pick up in store</span>
     </aside>

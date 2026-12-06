@@ -78,7 +78,7 @@ export const lotState = (lot: Pick<LotRow, "expiresAt">): { tone: DotTone; label
   lot.expiresAt && new Date(lot.expiresAt) < new Date() ? { tone: "danger", label: "Expired" } : { tone: "warn", label: "Expiring" };
 
 const itemName = (row: StockRow) =>
-  [row.variant?.product?.title ?? "Item", row.variant?.title].filter(Boolean).join(" — ");
+  [row.variant?.product?.title ?? "Item", row.variant?.title].filter(Boolean).join(", ");
 
 /**
  * Reads the store's stock positions (up to 100) and its lots expiring within the

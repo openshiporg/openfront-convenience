@@ -213,7 +213,7 @@ function variantLabel(entry: { title: string; product?: { title: string } | null
   const product = entry.product?.title?.trim();
   if (!product) return entry.title;
   if (!entry.title.trim() || entry.title.trim().toLowerCase() === product.toLowerCase()) return product;
-  return `${product} — ${entry.title}`;
+  return `${product}, ${entry.title}`;
 }
 
 function intersection(groups: string[][]): string[] {

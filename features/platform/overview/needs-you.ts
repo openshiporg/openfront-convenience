@@ -109,7 +109,7 @@ function variantName(level: Level): string {
   const title = level.variant?.title?.trim() ?? "";
   if (!product) return title || "Item";
   if (!title || title.toLowerCase() === product.toLowerCase()) return product;
-  return `${product} — ${title}`;
+  return `${product}, ${title}`;
 }
 
 /**
