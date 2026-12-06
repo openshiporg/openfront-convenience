@@ -79,6 +79,19 @@ type Settlement = {
   varianceCents: number | null;
 };
 
+type Pickup = {
+  id: string;
+  receiptNumber: string;
+  totalCents: number | null;
+  scheduledFor: string | null;
+  completedAt: string | null;
+  linesCount: number | null;
+  customer: { name: string | null } | null;
+};
+
+/** A paid order placed ahead joins the queue this long before its pickup time, the same as on Sales. */
+const PICKUP_PREP_MINUTES = 30;
+
 const SEVERITY_RANK: Record<string, number> = { critical: 1, warning: 4, info: 8 };
 
 /** Each source is read on its own, so one the signed-in person can't see simply drops out. */
@@ -101,7 +114,7 @@ function variantName(level: Level): string {
 
 /**
  * What needs the manager tonight, most severe first: short drawers, critical
- * exceptions, negative stock, days not closed, unconfirmed fuel dispenses, lottery
+ * exceptions, paid online orders waiting to be handed over, negative stock, days not closed, unconfirmed fuel dispenses, lottery
  * packs to settle, then warnings and low stock.
  */
 export async function loadNeedsYou(scope: Scope, q: string): Promise<QueueItem[]> {
@@ -113,7 +126,9 @@ export async function loadNeedsYou(scope: Scope, q: string): Promise<QueueItem[]
   const staleOpen = Date.now() - 12 * 3600 * 1000;
   const link = (path: string) => `/dashboard/platform/${path}${q}`;
 
-  const [sessions, alerts, negative, levels, fuel, packs, settlements] = await Promise.all([
+  const pickupFrom = new Date(Date.now() + PICKUP_PREP_MINUTES * 60_000).toISOString();
+
+  const [sessions, alerts, negative, levels, fuel, packs, settlements, pickups] = await Promise.all([
     read<{ registerSessions: Session[] }>(
       `query NeedsYouDrawers($where: RegisterSessionWhereInput!) {
         registerSessions(where: $where, orderBy: { openedAt: asc }, take: 30) {
@@ -190,9 +205,43 @@ export async function loadNeedsYou(scope: Scope, q: string): Promise<QueueItem[]
       }`,
       { where: { ...store, status: { in: ["in_review", "disputed"] } } },
     ),
+    read<{ sales: Pickup[] }>(
+      `query NeedsYouPickups($where: SaleWhereInput!) {
+        sales(where: $where, orderBy: { completedAt: asc }, take: 20) {
+          id receiptNumber totalCents scheduledFor completedAt linesCount customer { name }
+        }
+      }`,
+      {
+        where: {
+          AND: [
+            store,
+            { status: { equals: "completed" } },
+            { pickupStatus: { equals: "ready_for_pickup" } },
+            { OR: [{ scheduledFor: { equals: null } }, { scheduledFor: { lte: pickupFrom } }] },
+          ],
+        },
+      },
+    ),
   ]);
 
   const items: QueueItem[] = [];
+
+  for (const sale of pickups?.sales ?? []) {
+    const count = sale.linesCount ?? 0;
+    const when = sale.scheduledFor ? `pickup ${formatWhen(sale.scheduledFor, timezone)}` : `paid ${formatWhen(sale.completedAt, timezone)}`;
+    items.push({
+      key: `pickup-${sale.id}`,
+      rank: 2,
+      tone: "warn",
+      state: "Waiting for pickup",
+      title: sale.customer?.name?.trim() || "Online order",
+      reference: shortRef(sale.receiptNumber),
+      detail: `${count} ${count === 1 ? "item" : "items"} · ${when}`,
+      figure: money(sale.totalCents),
+      href: link(`sales/${sale.id}`),
+      area: "Sales",
+    });
+  }
 
   for (const session of sessions?.registerSessions ?? []) {
     const name = session.register?.name ?? "Till";
