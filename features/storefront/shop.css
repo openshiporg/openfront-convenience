@@ -1023,6 +1023,11 @@ html:has(.sf-menu[open]) {
   padding: 24px 0;
   color: var(--sf-ink-3);
 }
+.sf-empty .sf-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
 .sf-more {
   display: inline-flex;
   margin-top: 24px;

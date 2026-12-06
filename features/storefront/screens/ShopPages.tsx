@@ -163,6 +163,11 @@ export async function ShopPage({ searchParams }: { searchParams: Search }) {
             <p role="status" className="sf-empty">
               <span className="sf-dot" data-tone="muted" aria-hidden="true" />
               {data ? "No products found" : "Products could not be loaded"}
+              {data && (query || category || page > 1) ? (
+                <Link href="/shop" className="sf-link">
+                  See all products
+                </Link>
+              ) : null}
             </p>
           )}
           {pages > 1 ? (
