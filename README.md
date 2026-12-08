@@ -14,6 +14,8 @@ Openfront Convenience is a self-hostable convenience-store retail and operations
 |---|---|
 | **Storefront** | [convenience.openship.org](https://convenience.openship.org) |
 | **Dashboard** | [convenience.openship.org/dashboard](https://convenience.openship.org/dashboard) |
+| **User** | `convenience@openship.org` |
+| **Password** | `TLpPCyAQIBocasPkRDDtw1V0` |
 
 [Learn more →](https://openship.org/products/openfront-convenience)
 
