@@ -521,6 +521,30 @@ export async function fastRecordAgeCheck(input: {
   return {
     ok: true,
     passed,
-    message: passed ? `ID checked · ${requiredAge}+` : `Under ${requiredAge}. Remove the restricted item to continue.`,
+    message: passed ? `ID checked · ${requiredAge}+` : `Under ${requiredAge}. Do not sell.`,
   };
+}
+
+/** The customer was refused or walked away: the basket is voided, with the reason kept on it. */
+export async function fastCancelBasket(input: {
+  businessId: string;
+  storeId: string;
+  cartId: string;
+  reason: string;
+  idempotencyKey: string;
+}): Promise<{ ok: boolean; message: string }> {
+  if (!validScope(input) || !input.cartId || !input.reason.trim()) {
+    return { ok: false, message: "Choose a basket." };
+  }
+  const response = await keystoneClient<{ transitionPosCart: { id: string; status: string } }>(
+    `
+      mutation FastCancelBasket($input: TransitionPosCartInput!) {
+        transitionPosCart(input: $input) { id status }
+      }
+    `,
+    { input: { ...input, nextStatus: "voided" } },
+  );
+  return response.success
+    ? { ok: true, message: "Basket cancelled" }
+    : { ok: false, message: response.error || "Basket could not be cancelled." };
 }

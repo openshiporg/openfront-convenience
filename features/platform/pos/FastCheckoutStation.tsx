@@ -15,6 +15,7 @@ import { quantityText, shortRef } from "../lib/labels";
 import type { PlatformOption } from "../lib/projection";
 import {
   fastAddPosLine,
+  fastCancelBasket,
   fastCompleteExactCash,
   fastCreatePosCart,
   fastLoadPosCart,
@@ -189,7 +190,7 @@ export function FastCheckoutStation({
   // ID check for age-restricted items: which basket contents were checked, and how.
   const [birthDate, setBirthDate] = useState("");
   const [ageChecked, setAgeChecked] = useState<{ basket: string; passed: boolean } | null>(null);
-  const [ageNote, setAgeNote] = useState("");
+  const [ageNoteFor, setAgeNoteFor] = useState<{ cartId: string; text: string } | null>(null);
   const restoredCartRef = useRef(false);
   const [pending, startTransition] = useTransition();
   const scanRef = useRef<HTMLInputElement>(null);
@@ -321,10 +322,10 @@ export function FastCheckoutStation({
               })
             ).cart
           : null);
+      // The last sale's change and receipt stay on screen until the next item is scanned.
       if (cart) {
         applyCartSummary(cart);
         setCartId(cart.id);
-        setSaleId(null);
       }
       setMessage(
         result?.message ||
@@ -345,6 +346,8 @@ export function FastCheckoutStation({
             ).cart
           : null);
       if (cart) applyCartSummary(cart);
+      setSaleId(null);
+      setChangeDue(null);
       setScan("");
       setMessage(result?.message || "Item added");
     } else {
@@ -355,16 +358,23 @@ export function FastCheckoutStation({
       setCarts((current) =>
         current.filter((cart) => cart.id !== intent.cartId),
       );
-      const next = carts.find((cart) => cart.id !== intent.cartId)?.id ?? "";
-      setCartId(next);
-      if (next) window.localStorage.setItem(storageKey, next);
-      else window.localStorage.removeItem(storageKey);
+      // The next customer starts on an empty basket, not on one that was parked.
+      setCartId("");
+      window.localStorage.removeItem(storageKey);
       setMessage(
         result?.message ||
           `Sale completed · ${shortRef(outcome?.reference) || "receipt ready"}`,
       );
     }
     clearPendingIntent();
+    if (intent.scope === "completePosSale" && registerSessionId && cashierId) {
+      beginIntent({
+        scope: "createPosCart",
+        registerSessionId,
+        cashierId,
+        idempotencyKey: operationKey("cart"),
+      });
+    }
     focusScanner();
   };
 
@@ -560,10 +570,34 @@ export function FastCheckoutStation({
         age: birthAge,
         idempotencyKey: operationKey("id-check"),
       });
-      setAgeNote(result.message);
+      setAgeNoteFor({ cartId, text: result.message });
       if (result.ok) {
         setAgeChecked({ basket: signature, passed: result.passed });
         setBirthDate("");
+      }
+    });
+  };
+  const ageNote = ageNoteFor?.cartId === cartId ? ageNoteFor.text : "";
+  const idRefused = Boolean(idChecked && !idChecked.passed);
+  const cancelRefusedBasket = () => {
+    if (!cartId || !idRefused) return;
+    const cancelled = cartId;
+    startTransition(async () => {
+      const result = await fastCancelBasket({
+        businessId,
+        storeId,
+        cartId: cancelled,
+        reason: `ID check: under ${minimumAge}`,
+        idempotencyKey: operationKey("cancel"),
+      });
+      setMessage(result.message);
+      if (!result.ok) return;
+      setCarts((current) => current.filter((cart) => cart.id !== cancelled));
+      setSummary(null);
+      setCartId("");
+      window.localStorage.removeItem(storageKey);
+      if (registerSessionId && cashierId) {
+        beginIntent({ scope: "createPosCart", registerSessionId, cashierId, idempotencyKey: operationKey("cart") });
       }
     });
   };
@@ -833,10 +867,15 @@ export function FastCheckoutStation({
                   ID checked
                 </button>
               </div>
-              {ageNote || idChecked ? (
+              {ageNote ? (
                 <p className="text-xs text-muted-foreground" role="status">
                   {ageNote}
                 </p>
+              ) : null}
+              {idRefused ? (
+                <button type="button" onClick={cancelRefusedBasket} disabled={pending || Boolean(pendingIntent)} className={`${buttonClass} h-11 w-full`}>
+                  Cancel this basket
+                </button>
               ) : null}
             </div>
           ) : null}
