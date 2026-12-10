@@ -41,3 +41,11 @@ test("the register asks for ID and takes card; the owner picks only the day to c
   assert.doesNotMatch(page, /name="periodStartedAt"|name="periodEndedAt"/);
   assert.doesNotMatch(read("features/platform/pricing/PricingPage.tsx"), /ISO \+ offset\)"\s+name="startsAt"\s+required/);
 });
+
+test("taking a sale never rewrites the request the register sent", () => {
+  // The request is fingerprinted before the sale runs and kept with the audit
+  // record; changing it mid-sale made the register unable to read its own result.
+  const source = read("features/keystone/mutations/posOperations.ts");
+  assert.doesNotMatch(source, /\btender\.(paymentProviderId|providerPaymentId)\s*=[^=]/);
+  assert.match(source, /resolvedTenders\.set\(tender,/);
+});

@@ -1308,7 +1308,12 @@ export async function completePosSale(
       }
 
       const providerReferences = new Set<string>();
-      const standaloneReferences = new Set<string>();
+      // What each non-cash tender resolved to. The request itself is never changed:
+      // it is fingerprinted and kept as the record of what the register sent.
+      const resolvedTenders = new Map<
+        (typeof args.input.tenders)[number],
+        { providerId: string; reference: string; standalone: boolean }
+      >();
       const confirmationContexts = new Map<string, ReturnType<typeof retailPaymentContext>>();
       for (const tender of args.input.tenders) {
         if (tender.method === "cash") {
@@ -1361,12 +1366,11 @@ export async function completePosSale(
         // anything: the cashier confirms the approval and the day's card total is
         // checked against the machine's batch report at reconciliation.
         const standalone = isStandaloneTerminal(provider);
-        tender.paymentProviderId = provider.id;
-        if (standalone && !tender.providerPaymentId?.trim()) {
-          tender.providerPaymentId = `CARD-${randomUUID().slice(0, 8).toUpperCase()}`;
-        }
+        const reference =
+          tender.providerPaymentId?.trim() ||
+          (standalone ? `CARD-${randomUUID().slice(0, 8).toUpperCase()}` : "");
         if (
-          !tender.providerPaymentId?.trim() ||
+          !reference ||
           (!standalone && !tender.providerAuthority?.trim())
         ) {
           throw new Error(
@@ -1379,7 +1383,7 @@ export async function completePosSale(
         const confirmation = getPaymentProviderAdapter(
           provider.adapterKey,
         ).validateExternalConfirmation({
-          providerPaymentId: tender.providerPaymentId,
+          providerPaymentId: reference,
           amountCents: tender.amountCents,
           currencyCode: cart.currencyCode,
           authorityProof: tender.providerAuthority ?? "",
@@ -1400,15 +1404,13 @@ export async function completePosSale(
         confirmationContexts.set(providerReferenceKey, confirmation.context!);
         // Approval codes printed by a standalone machine repeat over time, so they
         // are unique per sale only.
-        if (standalone) {
-          standaloneReferences.add(providerReferenceKey);
-          continue;
-        }
+        resolvedTenders.set(tender, { providerId: provider.id, reference: confirmation.providerPaymentId, standalone });
+        if (standalone) continue;
         const existingTender = await transaction.tender.findFirst({
           where: {
             businessId: args.input.businessId,
             paymentProviderId: provider.id,
-            providerPaymentId: tender.providerPaymentId.trim(),
+            providerPaymentId: confirmation.providerPaymentId,
           },
           select: { id: true },
         });
@@ -1622,12 +1624,14 @@ export async function completePosSale(
         const changeCents =
           tenderedCents == null ? 0 : tenderedCents - tenderInput.amountCents;
 
+        const resolved = resolvedTenders.get(tenderInput) ?? null;
+        const resolvedKey = resolved ? `${resolved.providerId}:${resolved.reference}` : null;
         const tender = await transaction.tender.create({
           data: {
             businessId: args.input.businessId,
             storeId: args.input.storeId,
             saleId: sale.id,
-            paymentProviderId: tenderInput.paymentProviderId ?? null,
+            paymentProviderId: resolved?.providerId ?? null,
             method: tenderInput.method,
             status: "captured",
             amountCents: tenderInput.amountCents,
@@ -1635,18 +1639,14 @@ export async function completePosSale(
             changeCents,
             refundedCents: 0,
             currencyCode: cart.currencyCode,
-            providerPaymentId: tenderInput.providerPaymentId?.trim() || "",
-            providerLookupKey:
-              tenderInput.paymentProviderId &&
-              tenderInput.providerPaymentId?.trim()
-                ? `${tenderInput.paymentProviderId}:${tenderInput.providerPaymentId.trim()}${
-                    standaloneReferences.has(`${tenderInput.paymentProviderId}:${tenderInput.providerPaymentId.trim()}`) ? `:${sale.id}` : ""
-                  }`
-                : null,
-            metadata: tenderInput.method === "cash" ? {} : {
-              authorityValidated: !standaloneReferences.has(`${tenderInput.paymentProviderId}:${tenderInput.providerPaymentId?.trim()}`),
+            providerPaymentId: resolved?.reference ?? "",
+            providerLookupKey: resolved
+              ? `${resolvedKey}${resolved.standalone ? `:${sale.id}` : ""}`
+              : null,
+            metadata: !resolved ? {} : {
+              authorityValidated: !resolved.standalone,
               confirmationContractVersion: 2,
-              confirmationContext: confirmationContexts.get(`${tenderInput.paymentProviderId}:${tenderInput.providerPaymentId?.trim()}`),
+              confirmationContext: confirmationContexts.get(resolvedKey!),
             },
             cardBrand: tenderInput.cardBrand?.trim() || "",
             cardLast4: tenderInput.cardLast4?.trim() || "",
