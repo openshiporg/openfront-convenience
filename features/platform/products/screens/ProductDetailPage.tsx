@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { getAuthenticatedUser } from "@/features/dashboard/actions/auth";
 import { keystoneClient } from "@/features/dashboard/lib/keystoneClient";
+import { canOpenPlatformPath } from "@/features/dashboard/lib/sidebarAccess";
 
 import { configureCatalogItemAction, setRetailPriceAction } from "../../actions";
 import { FactList, PlatformDetailShell } from "../../components/PlatformDetailShell";
@@ -68,7 +70,10 @@ function documentText(value: unknown): string {
 
 export async function ProductDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: PlatformSearch }) {
   const [{ id }, search] = await Promise.all([params, searchParams]);
-  const scope = await getPlatformScope(search);
+  const [scope, viewer] = await Promise.all([getPlatformScope(search), getAuthenticatedUser()]);
+  // Only link to pages this role can open: a cashier has no stock count or ordering page.
+  const user = viewer.success ? (viewer.data?.authenticatedItem ?? null) : null;
+  const canOpen = (slug: string) => canOpenPlatformPath(`/dashboard/platform/${slug}`, user);
   const response = await keystoneClient<{
     product: Product | null;
     inventoryLedgerEntries: Array<{ id: string; type: string; quantityDelta: string; balanceAfter: string; occurredAt: string; reason: string; variant: { sku: string } | null; location: { name: string } | null }>;
@@ -392,12 +397,16 @@ export async function ProductDetailPage({ params, searchParams }: { params: Prom
           </div>
 
           <div className="flex min-w-0 flex-wrap gap-2">
-            <Link className={buttonClass} href={`/dashboard/platform/inventory${scopeQuery(scope)}`}>
-              Count or adjust
-            </Link>
-            <Link className={buttonClass} href={`/dashboard/platform/purchasing${scopeQuery(scope)}`}>
-              Order more
-            </Link>
+            {canOpen("inventory") ? (
+              <Link className={buttonClass} href={`/dashboard/platform/inventory${scopeQuery(scope)}`}>
+                Count or adjust
+              </Link>
+            ) : null}
+            {canOpen("purchasing") ? (
+              <Link className={buttonClass} href={`/dashboard/platform/purchasing${scopeQuery(scope)}`}>
+                Order more
+              </Link>
+            ) : null}
             <Link className={buttonClass} href={`/dashboard/platform/pricing${scopeQuery(scope)}`}>
               Pricing
             </Link>
