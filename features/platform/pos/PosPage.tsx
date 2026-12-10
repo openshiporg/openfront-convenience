@@ -25,6 +25,8 @@ import {
 } from "../components/PlatformPage";
 import Link from "next/link";
 
+import { getAuthenticatedUser } from "@/features/dashboard/actions/auth";
+
 import { DataTable, PanelGrid, SectionTitle, StatusText, Td, Th, Tr, formatMeasure } from "../components/cv-ui";
 import { Workbench } from "../components/Workbench";
 import { getPlatformProjection, type PlatformSearch } from "../lib/projection";
@@ -53,7 +55,11 @@ export async function PosPage({
 }: {
   searchParams: PlatformSearch;
 }) {
-  const state = await getPlatformProjection("pos", searchParams);
+  const [state, viewer] = await Promise.all([getPlatformProjection("pos", searchParams), getAuthenticatedUser()]);
+  // Opening and closing a shift is a people-management action on the server. A role without it
+  // (a cashier) is not shown forms that can only answer "Access denied"; a till opens without a shift.
+  const held: string[] | undefined = viewer.success ? viewer.data?.authenticatedItem?.role?.permissions : undefined;
+  const canRunShifts = !held || held.includes("canManagePeople");
   const projection = state.projection;
   const controls = projection?.controls ?? {};
   const closeActorId = projection ? await registerCloseActorId() : "";
@@ -453,6 +459,7 @@ export async function PosPage({
                       />
                     </FormGrid>
                   </ActionPanel>
+                  {canRunShifts ? (
                   <ActionPanel title="Clock in">
                     <FormGrid action={openShiftAction} submit="Open shift">
                       <HiddenScope projection={projection} returnPath={path} />
@@ -480,6 +487,7 @@ export async function PosPage({
                       />
                     </FormGrid>
                   </ActionPanel>
+                  ) : null}
                   <ActionPanel title="Open till">
                     <FormGrid action={openRegisterAction} submit="Open register">
                       <HiddenScope projection={projection} returnPath={path} />
@@ -569,6 +577,7 @@ export async function PosPage({
                       <TextField label="Closing notes" name="notes" />
                     </DurableRegisterClose>
                   </ActionPanel>
+                  {canRunShifts ? (
                   <ActionPanel title="Close shift">
                     <FormGrid action={closeShiftAction} submit="Close shift">
                       <HiddenScope projection={projection} returnPath={path} />
@@ -580,6 +589,7 @@ export async function PosPage({
                       <TextField label="Notes" name="notes" />
                     </FormGrid>
                   </ActionPanel>
+                  ) : null}
                 </PanelGrid>
               ),
             },
