@@ -170,6 +170,14 @@ function receiptNumberMatch(search: string) {
     : { contains: `-${short[2]}`, mode: "insensitive" as const };
 }
 
+/** A count is found by what the screen calls it: "Count 8D2930", "8D2930", or the full number. */
+function countNumberMatch(search: string) {
+  const short = /^(?:count\s*)?#?([0-9a-f]{6})$/i.exec(search.trim());
+  return short
+    ? { startsWith: `COUNT-${short[1]}`, mode: "insensitive" as const }
+    : { equals: search, mode: "insensitive" as const };
+}
+
 function formatCents(cents: number | bigint | string, currency: string): string {
   const value = Number(cents);
   if (!Number.isFinite(value)) return String(cents);
@@ -1728,10 +1736,7 @@ export async function conveniencePlatformProjection(
       ? await context.prisma.inventoryCount.findFirst({
           where: {
             ...scope,
-            countNumber: {
-              equals: inventoryCountSearch,
-              mode: "insensitive" as const,
-            },
+            countNumber: countNumberMatch(inventoryCountSearch),
             status: { in: ["draft", "counting", "submitted"] },
           },
           select: { id: true, countNumber: true, status: true },
@@ -1920,18 +1925,18 @@ export async function conveniencePlatformProjection(
       : actionableCounts;
     controls.inventoryCounts = actionableCounts.map((entry) => ({
       id: entry.id,
-      label: entry.countNumber,
+      label: shortRef(entry.countNumber),
       detail: humanStatus(entry.status),
     }));
     controls.inventoryCountHistory = inventoryCountHistory.map((entry) => ({
       id: entry.id,
-      label: entry.countNumber,
+      label: shortRef(entry.countNumber),
       detail: humanStatus(entry.status),
     }));
     controls.inventoryCountLines = countLines.map((entry) => ({
       id: entry.id,
       label: entry.variant?.title ?? entry.id,
-      detail: `${entry.count?.countNumber ?? "Count"} · expected ${entry.expectedQuantity}`,
+      detail: `${shortRef(entry.count?.countNumber) || "Count"} · expected ${quantityText(entry.expectedQuantity)}`,
     }));
     const countLineLookupState = !inventoryCountSearch
       ? null
@@ -1949,7 +1954,7 @@ export async function conveniencePlatformProjection(
         ? searchedCountLines.map((entry) => ({
             id: entry.id,
             label: entry.variant?.title ?? entry.id,
-            detail: `${entry.count?.countNumber ?? "Count"} · expected ${entry.expectedQuantity}`,
+            detail: `${shortRef(entry.count?.countNumber) || "Count"} · expected ${quantityText(entry.expectedQuantity)}`,
           }))
         : [];
     controls.inventoryCountLineHydrationStatus = countLineLookupState
@@ -1976,13 +1981,13 @@ export async function conveniencePlatformProjection(
       : actionableTransfers;
     controls.inventoryTransfers = actionableTransfers.map((entry) => ({
       id: entry.id,
-      label: entry.transferNumber,
+      label: shortRef(entry.transferNumber),
       detail: humanStatus(entry.status),
     }));
     controls.inventoryTransferHistory = inventoryTransferHistory.map(
       (entry) => ({
         id: entry.id,
-        label: entry.transferNumber,
+        label: shortRef(entry.transferNumber),
         detail: humanStatus(entry.status),
       }),
     );
@@ -2231,13 +2236,13 @@ export async function conveniencePlatformProjection(
     controls.purchaseOrderTransitionOptions =
       purchaseOrderTransitionRecords.map((entry) => ({
         id: entry.id,
-        label: entry.poNumber,
+        label: shortRef(entry.poNumber),
         detail: humanStatus(entry.status),
       }));
     controls.purchaseOrders = Array.from(purchaseOrderOptions.values()).map(
       (entry) => ({
         id: entry.id,
-        label: entry.poNumber,
+        label: shortRef(entry.poNumber),
         detail: humanStatus(entry.status),
       }),
     );
@@ -2488,7 +2493,7 @@ export async function conveniencePlatformProjection(
     }));
     controls.carts = carts.map((entry) => ({
       id: entry.id,
-      label: entry.cartNumber,
+      label: shortRef(entry.cartNumber),
       detail: humanStatus(entry.status),
     }));
     controls.sales = sales.map((entry) => ({
@@ -2510,7 +2515,7 @@ export async function conveniencePlatformProjection(
       .filter((entry) => !["closed"].includes(entry.status))
       .map((entry) => ({
         id: entry.id,
-        label: entry.incidentNumber,
+        label: shortRef(entry.incidentNumber),
         detail: `${entry.severity} · ${entry.status}`,
       }));
     metrics = [
@@ -2778,7 +2783,7 @@ export async function conveniencePlatformProjection(
       .filter((entry) => ["planned", "in_progress"].includes(entry.status))
       .map((entry) => ({
         id: entry.id,
-        label: entry.batchNumber,
+        label: shortRef(entry.batchNumber),
         detail: humanStatus(entry.status),
       }));
     controls.prepBatches = batches
@@ -2787,7 +2792,7 @@ export async function conveniencePlatformProjection(
       )
       .map((entry) => ({
         id: entry.id,
-        label: entry.batchNumber,
+        label: shortRef(entry.batchNumber),
         detail: humanStatus(entry.status),
       }));
     controls.openPrepBatchLookup =
@@ -3092,7 +3097,7 @@ export async function conveniencePlatformProjection(
       }));
     controls.registerSessions = registerSessions.map((entry) => ({
       id: entry.id,
-      label: entry.sessionNumber,
+      label: shortRef(entry.sessionNumber),
       detail: "open",
     }));
     metrics = [
@@ -3196,7 +3201,7 @@ export async function conveniencePlatformProjection(
       }));
     controls.registerSessions = registerSessions.map((entry) => ({
       id: entry.id,
-      label: entry.sessionNumber,
+      label: shortRef(entry.sessionNumber),
       detail: "open",
     }));
     metrics = [
@@ -3265,7 +3270,7 @@ export async function conveniencePlatformProjection(
       )
       .map((entry) => ({
         id: entry.id,
-        label: entry.batchNumber,
+        label: shortRef(entry.batchNumber),
         detail: `${entry.type} · ${entry.status}`,
       }));
     metrics = [
@@ -3424,7 +3429,7 @@ export async function conveniencePlatformProjection(
       .filter((entry) => !["verified", "voided"].includes(entry.status))
       .map((entry) => ({
         id: entry.id,
-        label: entry.depositNumber,
+        label: shortRef(entry.depositNumber),
         detail: humanStatus(entry.status),
       }));
     metrics = [
