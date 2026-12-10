@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 
 import { keystoneClient } from "@/features/dashboard/lib/keystoneClient";
 import { offlineOperationRequestDigest } from "@/features/keystone/lib/offlineReplay";
-import { convertFormValue, percentToRate } from "./lib/form-values";
+import { convertFormValue, percentToRate, zonedIso, zonedNowInput } from "./lib/form-values";
 
 function rawField(formData: FormData, name: string): string {
   return String(formData.get(name) ?? "").trim();
@@ -1573,10 +1573,24 @@ export async function generateStoreDayAction(formData: FormData) {
       businessId: field(formData, "businessId"),
       storeId: field(formData, "storeId"),
       tradingDate: field(formData, "tradingDate"),
-      periodStartedAt: field(formData, "periodStartedAt"),
-      periodEndedAt: field(formData, "periodEndedAt"),
+      ...storeDayPeriod(rawField(formData, "tradingDate"), rawField(formData, "timezone") || null),
     },
   );
+}
+
+/**
+ * A store day runs from midnight to midnight in the store's timezone; today's
+ * runs up to now. The owner picks only the day.
+ */
+function storeDayPeriod(tradingDate: string, timeZone: string | null) {
+  const now = zonedNowInput(timeZone);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(tradingDate);
+  if (!match) return { periodStartedAt: tradingDate, periodEndedAt: tradingDate };
+  const next = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3] + 1)).toISOString().slice(0, 10);
+  return {
+    periodStartedAt: zonedIso(`${tradingDate}T00:00`, timeZone),
+    periodEndedAt: zonedIso(now.slice(0, 10) === tradingDate ? now : `${next}T00:00`, timeZone),
+  };
 }
 
 export async function approveStoreDayAction(formData: FormData) {

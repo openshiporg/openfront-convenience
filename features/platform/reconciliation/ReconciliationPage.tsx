@@ -189,9 +189,7 @@ function GenerateForm({ projection }: { projection: PlatformProjection }) {
   return (
     <FormGrid action={generateStoreDayAction} submit="Generate close package">
       <HiddenScope projection={projection} returnPath={path} />
-      <TextField label="Trading date" name="tradingDate" type="date" defaultValue={now.slice(0, 10)} required />
-      <TextField label="Period start" name="periodStartedAt" defaultValue={`${now.slice(0, 10)}T00:00`} required />
-      <TextField label="Period end" name="periodEndedAt" defaultValue={now} required />
+      <TextField label="Day" name="tradingDate" type="date" defaultValue={now.slice(0, 10)} required />
     </FormGrid>
   );
 }
@@ -410,14 +408,10 @@ function NeedsYou({ projection }: { projection: PlatformProjection }) {
 }
 
 function GenerateFormFor({ projection, tradingDate }: { projection: PlatformProjection; tradingDate: string }) {
-  const now = zonedNowInput(projection.timezone);
-  const isToday = now.slice(0, 10) === tradingDate;
   return (
     <FormGrid action={generateStoreDayAction} submit="Generate close package">
       <HiddenScope projection={projection} returnPath={path} />
-      <TextField label="Trading date" name="tradingDate" type="date" defaultValue={tradingDate} required />
-      <TextField label="Period start" name="periodStartedAt" defaultValue={`${tradingDate}T00:00`} required />
-      <TextField label="Period end" name="periodEndedAt" defaultValue={isToday ? now : `${tradingDate}T23:59`} required />
+      <TextField label="Day" name="tradingDate" type="date" defaultValue={tradingDate} required />
     </FormGrid>
   );
 }
