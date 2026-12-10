@@ -18,6 +18,8 @@ import { formatMoney, formatWhen, getPlatformScope, scopeQuery } from "../../lib
 import { CatalogItemFields } from "../components/CatalogItemFields";
 import { ProductPhotos } from "../components/ProductPhotos";
 
+import { currentPriceCents } from "../lib/current-price";
+
 type Variant = {
   id: string;
   title: string;
@@ -161,7 +163,7 @@ export async function ProductDetailPage({ params, searchParams }: { params: Prom
                 <HiddenScope projection={scope} returnPath={path} />
                 <input type="hidden" name="variantId" value={selectedVariant.id} />
                 <SelectField label="Price book" name="priceBookId" options={bookOptions} defaultValue={bookOptions[0]?.id} />
-                <TextField label="Price" name="amountCents" defaultValue={selectedVariant.defaultPriceCents} required />
+                <TextField label="Price" name="amountCents" defaultValue={currentPriceCents(selectedVariant)} required />
                 <TextField label="Minimum quantity" name="minQuantity" inputMode="decimal" defaultValue="1" />
                 <TextField label="Starts at" name="startsAt" defaultValue={zonedNowInput(scope.timezone)} required />
                 <TextField label="Ends at (optional)" name="endsAt" />
@@ -246,7 +248,7 @@ export async function ProductDetailPage({ params, searchParams }: { params: Prom
               <Td align="right" priority={3} className="text-muted-foreground">
                 {variant.costCents != null ? money(variant.costCents) : "—"}
               </Td>
-              <Td align="right">{money(variant.defaultPriceCents)}</Td>
+              <Td align="right">{money(currentPriceCents(variant))}</Td>
               <Td>
                 <StatusText status={variant.status} />
               </Td>

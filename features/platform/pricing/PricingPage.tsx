@@ -15,6 +15,7 @@ import {
 } from "../components/PlatformPage";
 import { DataTable, PanelGrid, StatusText, Td, Th, Tr, formatMeasure } from "../components/cv-ui";
 import { formatWhen } from "../lib/scope";
+import { zonedNowInput } from "../lib/form-values";
 import { FormDisclosure, QueueSection, TableSection, monoCellClass } from "../stock/components/table-kit";
 import { Workbench } from "../components/Workbench";
 import { CatalogItemFields } from "../products/components/CatalogItemFields";
@@ -123,8 +124,9 @@ export async function PricingPage({
                           defaultValue="1"
                         />
                         <TextField
-                          label="Starts at (ISO + offset)"
+                          label="Starts at"
                           name="startsAt"
+                          defaultValue={zonedNowInput(projection.timezone)}
                           required
                         />
                         <TextField label="Ends at (optional ISO)" name="endsAt" />

@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { CURRENT_PRICE_SELECTION, currentPriceCents, type PricedVariant } from "../lib/current-price";
 import { keystoneClient } from "@/features/dashboard/lib/keystoneClient";
 
 import { CountBoxes, StatusText, Td, Th, Tr } from "../../components/cv-ui";
@@ -25,7 +26,7 @@ type ProductRow = {
   preparedFood: boolean;
   categories: Array<{ name: string }>;
   variantsCount: number;
-  variants: Array<{ sku: string; defaultPriceCents: number; stockLevels: Array<{ onHandQuantity: string }> }>;
+  variants: Array<{ sku: string; defaultPriceCents: number; priceEntries: PricedVariant["priceEntries"]; stockLevels: Array<{ onHandQuantity: string }> }>;
 };
 
 /** Catalog-wide counts for the strip, independent of the tab, search and page. */
@@ -58,7 +59,7 @@ export async function ProductListPage({ searchParams }: { searchParams: Platform
     selection: `id title status regulatedSaleType minimumAge preparedFood
       categories(take: 2) { name }
       variantsCount
-      variants(take: 12, orderBy: { sku: asc }) { sku defaultPriceCents stockLevels { onHandQuantity } }`,
+      variants(take: 12, orderBy: { sku: asc }) { sku defaultPriceCents ${CURRENT_PRICE_SELECTION} stockLevels { onHandQuantity } }`,
   }), loadCounts(scope.businessId)]);
   const q = scopeQuery(scope);
   return (
@@ -99,7 +100,7 @@ export async function ProductListPage({ searchParams }: { searchParams: Platform
       }
     >
       {result.items.map((product) => {
-        const prices = product.variants.map((variant) => variant.defaultPriceCents);
+        const prices = product.variants.map((variant) => currentPriceCents(variant));
         const low = prices.length ? Math.min(...prices) : 0;
         const high = prices.length ? Math.max(...prices) : 0;
         const tracked = product.variants.some((variant) => variant.stockLevels.length);
