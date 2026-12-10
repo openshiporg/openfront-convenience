@@ -10,6 +10,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.cjs && tsx --test tests/api-key-creator-recheck.test.ts tests/dashboard-error-boundary.test.ts tests/order-ahead.test.ts tests/order-confirmation.test.ts tests/role-delete.test.ts tests/small-business-day.test.ts",
     "migrate:gen": "keystone build --no-ui && tsx features/keystone/view-order/generate-view-order.ts && keystone prisma migrate dev",
     "migrate": "prisma migrate deploy",
     "seed:runtime": "tsx features/keystone/scripts/seedRuntimeConvenience.ts",

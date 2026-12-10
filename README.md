@@ -146,10 +146,10 @@ The [model registry](features/keystone/models/index.ts) and [Prisma schema](sche
    - **GraphQL API**: `/api/graphql`
 
 5. **Create your first admin user:**
-   Provision the first approved administrator with `npm run bootstrap:admin`, following the owner-approval and credential requirements in [the bootstrap script](scripts/bootstrapProductionAdmin.ts). The ordinary `/dashboard/init` flow is development-only and explicitly gated.
+   On a database with no users, `/dashboard` sends you to `/dashboard/init`. The account you create there administers the platform and runs onboarding. Once one user exists, that page no longer creates accounts.
 
 6. **Run application onboarding:**
-   After administrator bootstrap, run business onboarding and review stores, employees, registers, catalog, pricing, and permitted operating capabilities.
+   Then run business onboarding and review stores, employees, registers, catalog, pricing, and permitted operating capabilities.
 
 ## Development Commands
 
@@ -160,8 +160,7 @@ The [model registry](features/keystone/models/index.ts) and [Prisma schema](sche
 - `npm run migrate` - Run migration preflight, apply checked-in migrations, and check post-migration integrity.
 - `npm run lint` - Run the repository's ESLint script.
 - `npm run typecheck` - Run the configured TypeScript check.
-- `npm run test` - Run the repository's configured test suite.
-- `npm run bootstrap:admin` - Run the owner-approved first-administrator bootstrap.
+- `npm run test` - Run the tests that need no database. `tests/relation-filter-access.db.test.ts` needs a scratch database; its header says how to run it.
 
 Use a disposable development database for migration generation. Review the script before running it against any existing data.
 
