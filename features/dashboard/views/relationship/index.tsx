@@ -5,7 +5,7 @@ import { getRelationshipOptions } from "@/features/dashboard/actions/relationshi
 import { RelationshipSelect } from "./client/components/RelationshipSelect";
 import { ClientField } from "./client/Field";
 import Link from "next/link";
-import { useList } from "@/features/dashboard/hooks/useAdminMeta";
+import { useList, useLists } from "@/features/dashboard/hooks/useAdminMeta";
 import { basePath } from "@/features/dashboard/lib/config";
 import { FieldContainer } from "@/components/ui/field-container";
 import { FieldLabel } from "@/components/ui/field-label";
@@ -53,6 +53,11 @@ export const Field = ({
 
 export const Cell = ({ field, item }: { field: any; item: any }) => {
   const { list } = useList(field.fieldMeta.refListKey) || { list: undefined };
+  // The list's address is in the names-only metadata every page already has, so the link is
+  // right on first paint; the full metadata (singular and plural names) arrives a moment later.
+  const { lists } = useLists();
+  const refKey = field.fieldMeta.refListKey;
+  const listPath = list?.path || lists.find((l: { key: string; path: string }) => l.key === refKey || l.path === refKey)?.path;
 
   if (field.display === "count") {
     const count = item[`${field.path}Count`] ?? 0;
@@ -85,9 +90,13 @@ export const Cell = ({ field, item }: { field: any; item: any }) => {
       {displayItems.map((item: any, index: number) => (
         <Fragment key={item.id}>
           {!!index ? ", " : ""}
-          <Link href={`${basePath}/${list?.path || ''}/${item.id}`}>
-            {item.label || item.id}
-          </Link>
+          {listPath ? (
+            <Link href={`${basePath}/${listPath}/${item.id}`}>
+              {item.label || item.id}
+            </Link>
+          ) : (
+            item.label || item.id
+          )}
         </Fragment>
       ))}
       {overflow > 0 && (
