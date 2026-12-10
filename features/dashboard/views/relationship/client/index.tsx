@@ -84,9 +84,14 @@ export const Cell = ({ field, item }: { field: any; item: any }) => {
       {displayItems.map((item: any, index: number) => (
         <Fragment key={item.id}>
           {!!index ? ", " : ""}
-          <Link href={`${basePath}/${list?.path || ''}/${item.id}`}>
-            {item.label || item.id}
-          </Link>
+          {/* The list's path arrives with the full metadata; until then show the name without a link to nowhere. */}
+          {list?.path ? (
+            <Link href={`${basePath}/${list.path}/${item.id}`}>
+              {item.label || item.id}
+            </Link>
+          ) : (
+            item.label || item.id
+          )}
         </Fragment>
       ))}
       {overflow > 0 && (
