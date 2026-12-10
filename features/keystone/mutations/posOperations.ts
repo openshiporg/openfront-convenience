@@ -9,6 +9,7 @@ import type { Session } from "../access";
 import { retailPaymentContext } from "../../integrations/payment/authority";
 import { assertCashLedger, assertRetailRegister, retailRegisterInclude, retailRegisterLockKey } from "../lib/retailCashBoundary";
 import { getPaymentProviderAdapter } from "../utils/paymentProviderAdapter";
+import { isStandaloneTerminal } from "../../integrations/payment/manual-external";
 import {
   admitManagerPinAttempt,
   requireManagerPinAuthority,
@@ -728,9 +729,31 @@ export async function completePosSale(
       await transaction.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`retail-cart:${args.input.businessId}:${args.input.storeId}:${args.input.cartId}`}))::text AS "locked"`);
       const cartRegister = await transaction.cart.findFirst({
         where: { id: args.input.cartId, businessId: args.input.businessId, storeId: args.input.storeId, status: "open" },
-        select: { registerSessionId: true },
+        select: { registerSessionId: true, updatedAt: true },
       });
       if (!cartRegister?.registerSessionId) throw new Error("Open cart register not found");
+      // A basket started before the till was counted and closed is finished on the
+      // till that is open now: the same register's, else the store's only open one.
+      const cartSession = await transaction.registerSession.findFirst({
+        where: { id: cartRegister.registerSessionId, businessId: args.input.businessId, storeId: args.input.storeId },
+        select: { status: true, registerId: true },
+      });
+      if (cartSession && cartSession.status === "closed") {
+        const openSessions = await transaction.registerSession.findMany({
+          where: { businessId: args.input.businessId, storeId: args.input.storeId, status: "open" },
+          select: { id: true, registerId: true },
+          orderBy: [{ openedAt: "desc" }, { id: "desc" }],
+          take: 20,
+        });
+        const next =
+          openSessions.find((candidate) => candidate.registerId === cartSession.registerId) ??
+          (openSessions.length === 1 ? openSessions[0] : null);
+        if (!next) throw new Error("Open a till to take payment for this basket");
+        // The basket's contents are unchanged, so its revision (which an ID check
+        // is tied to) stays as it was.
+        await transaction.cart.update({ where: { id: args.input.cartId }, data: { registerSessionId: next.id, updatedAt: cartRegister.updatedAt } });
+        cartRegister.registerSessionId = next.id;
+      }
       const registerKey = retailRegisterLockKey(args.input.businessId, args.input.storeId, cartRegister.registerSessionId);
       await transaction.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${registerKey}))::text AS "locked"`);
       const cart = await transaction.cart.findFirst({
@@ -1285,6 +1308,7 @@ export async function completePosSale(
       }
 
       const providerReferences = new Set<string>();
+      const standaloneReferences = new Set<string>();
       const confirmationContexts = new Map<string, ReturnType<typeof retailPaymentContext>>();
       for (const tender of args.input.tenders) {
         if (tender.method === "cash") {
@@ -1309,33 +1333,56 @@ export async function completePosSale(
         if (tender.tenderedCents != null) {
           throw new Error("Tendered amount is only valid for cash tenders");
         }
+        // No provider named: the sale was taken on the store's own card machine.
+        const provider = tender.paymentProviderId
+          ? await transaction.paymentProvider.findFirst({
+              where: {
+                id: tender.paymentProviderId,
+                businessId: args.input.businessId,
+                status: "active",
+              },
+            })
+          : await transaction.paymentProvider.findFirst({
+              where: {
+                businessId: args.input.businessId,
+                status: "active",
+                adapterKey: "manual_external",
+                credentialReference: "",
+              },
+              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            });
+        if (!provider)
+          throw new Error(
+            tender.paymentProviderId
+              ? "Active payment provider not found for this business"
+              : "No card machine is set up. Add one under Payments.",
+          );
+        // A card machine that stands on its own (no signing key) cannot sign
+        // anything: the cashier confirms the approval and the day's card total is
+        // checked against the machine's batch report at reconciliation.
+        const standalone = isStandaloneTerminal(provider);
+        tender.paymentProviderId = provider.id;
+        if (standalone && !tender.providerPaymentId?.trim()) {
+          tender.providerPaymentId = `CARD-${randomUUID().slice(0, 8).toUpperCase()}`;
+        }
         if (
-          !tender.paymentProviderId ||
           !tender.providerPaymentId?.trim() ||
-          !tender.providerAuthority?.trim()
+          (!standalone && !tender.providerAuthority?.trim())
         ) {
           throw new Error(
             "Non-cash tenders require an active provider, reference, and signed authority proof",
           );
         }
-        const provider = await transaction.paymentProvider.findFirst({
-          where: {
-            id: tender.paymentProviderId,
-            businessId: args.input.businessId,
-            status: "active",
-          },
-        });
-        if (!provider)
-          throw new Error(
-            "Active payment provider not found for this business",
-          );
+        if (standalone && tender.providerAuthority?.trim()) {
+          throw new Error("This card machine does not issue signed approvals");
+        }
         const confirmation = getPaymentProviderAdapter(
           provider.adapterKey,
         ).validateExternalConfirmation({
           providerPaymentId: tender.providerPaymentId,
           amountCents: tender.amountCents,
           currencyCode: cart.currencyCode,
-          authorityProof: tender.providerAuthority,
+          authorityProof: tender.providerAuthority ?? "",
           credentialReference: provider.credentialReference,
           purpose: "payment",
           context: retailPaymentContext({
@@ -1351,6 +1398,12 @@ export async function completePosSale(
         }
         providerReferences.add(providerReferenceKey);
         confirmationContexts.set(providerReferenceKey, confirmation.context!);
+        // Approval codes printed by a standalone machine repeat over time, so they
+        // are unique per sale only.
+        if (standalone) {
+          standaloneReferences.add(providerReferenceKey);
+          continue;
+        }
         const existingTender = await transaction.tender.findFirst({
           where: {
             businessId: args.input.businessId,
@@ -1586,9 +1639,12 @@ export async function completePosSale(
             providerLookupKey:
               tenderInput.paymentProviderId &&
               tenderInput.providerPaymentId?.trim()
-                ? `${tenderInput.paymentProviderId}:${tenderInput.providerPaymentId.trim()}`
+                ? `${tenderInput.paymentProviderId}:${tenderInput.providerPaymentId.trim()}${
+                    standaloneReferences.has(`${tenderInput.paymentProviderId}:${tenderInput.providerPaymentId.trim()}`) ? `:${sale.id}` : ""
+                  }`
                 : null,
             metadata: tenderInput.method === "cash" ? {} : {
+              authorityValidated: !standaloneReferences.has(`${tenderInput.paymentProviderId}:${tenderInput.providerPaymentId?.trim()}`),
               confirmationContractVersion: 2,
               confirmationContext: confirmationContexts.get(`${tenderInput.paymentProviderId}:${tenderInput.providerPaymentId?.trim()}`),
             },

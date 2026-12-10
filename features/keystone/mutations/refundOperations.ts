@@ -10,6 +10,7 @@ import { retailPaymentContext } from "../../integrations/payment/authority";
 import { assertCashLedger, assertRetailRegister, retailRegisterInclude } from "../lib/retailCashBoundary";
 import { getPaymentProviderAdapter, refundPayment } from "../utils/paymentProviderAdapter";
 import { fingerprintInput } from "../lib/idempotency";
+import { isStandaloneTerminal } from "../../integrations/payment/manual-external";
 import { planLotConsumption } from "../lib/inventoryLotPolicy";
 import {
   admitManagerPinAttempt,
@@ -532,6 +533,25 @@ export async function refundPosSale(
             allocation: { ...allocation, providerRefundId: String(result.refundId) },
             refundedBeforeCents,
             providerLookupKey: `${tender.paymentProvider.id}:${result.refundId}`,
+            confirmationContext: null,
+          };
+        }
+        // Paid on the store's own card machine: staff put the refund back on the
+        // card at the machine and confirm it here; that machine signs nothing.
+        if (
+          tender.paymentProvider &&
+          tender.paymentProvider.businessId === args.input.businessId &&
+          tender.paymentProvider.status === "active" &&
+          isStandaloneTerminal(tender.paymentProvider)
+        ) {
+          if (allocation.providerAuthority) throw new Error("This card machine does not issue signed approvals");
+          const providerRefundId = allocation.providerRefundId?.trim() || `CARDREF-${randomUUID().slice(0, 8).toUpperCase()}`;
+          if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{2,127}$/.test(providerRefundId)) throw new Error("External payment reference must be 3-128 safe characters");
+          return {
+            tender,
+            allocation: { ...allocation, providerRefundId },
+            refundedBeforeCents,
+            providerLookupKey: `${tender.paymentProvider.id}:${providerRefundId}:${tender.id}:${args.input.idempotencyKey}`,
             confirmationContext: null,
           };
         }

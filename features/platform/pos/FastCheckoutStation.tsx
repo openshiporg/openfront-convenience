@@ -19,6 +19,7 @@ import {
   fastCreatePosCart,
   fastLoadPosCart,
   fastReadPosOperationOutcome,
+  fastRecordAgeCheck,
   type FastPosCartSummary,
   type FastPosOperationOutcome,
   type FastPosOperationScope,
@@ -70,7 +71,22 @@ type PendingPosIntent =
       cartId: string;
       amountCents: number;
       tenderedCents?: number;
+      method?: "cash" | "card";
     };
+
+/** Whole years between the date of birth on an ID (MM/DD/YYYY) and today; null if unreadable. */
+function ageFromBirthDate(value: string): number | null {
+  const match = /^\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\s*$/.exec(value);
+  if (!match) return null;
+  const [month, day, year] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const born = new Date(year, month - 1, day);
+  if (born.getFullYear() !== year || born.getMonth() !== month - 1 || born.getDate() !== day) return null;
+  const today = new Date();
+  if (born > today) return null;
+  let age = today.getFullYear() - year;
+  if (today.getMonth() < month - 1 || (today.getMonth() === month - 1 && today.getDate() < day)) age -= 1;
+  return age >= 0 && age <= 120 ? age : null;
+}
 
 function parsePendingIntent(value: string): PendingPosIntent | null {
   try {
@@ -102,7 +118,8 @@ function parsePendingIntent(value: string): PendingPosIntent | null {
       typeof parsed.cartId === "string" &&
       Number.isSafeInteger(parsed.amountCents) &&
       Number(parsed.amountCents) >= 0 &&
-      (parsed.tenderedCents === undefined || Number.isSafeInteger(parsed.tenderedCents))
+      (parsed.tenderedCents === undefined || Number.isSafeInteger(parsed.tenderedCents)) &&
+      (parsed.method === undefined || parsed.method === "cash" || parsed.method === "card")
     ) {
       return parsed as PendingPosIntent;
     }
@@ -167,6 +184,13 @@ export function FastCheckoutStation({
   const [saleId, setSaleId] = useState<string | null>(null);
   const [cashGiven, setCashGiven] = useState("");
   const [changeDue, setChangeDue] = useState<number | null>(null);
+  // Card: the cashier takes the amount on the card machine, then confirms it here.
+  const [cardStep, setCardStep] = useState(false);
+  // ID check for age-restricted items: which basket contents were checked, and how.
+  const [birthDate, setBirthDate] = useState("");
+  const [ageChecked, setAgeChecked] = useState<{ basket: string; passed: boolean } | null>(null);
+  const [ageNote, setAgeNote] = useState("");
+  const restoredCartRef = useRef(false);
   const [pending, startTransition] = useTransition();
   const scanRef = useRef<HTMLInputElement>(null);
 
@@ -193,6 +217,10 @@ export function FastCheckoutStation({
   }, [pendingStorageKey]);
 
   useEffect(() => {
+    // Bring back the basket this register was on, once. Doing it on every basket
+    // change put the screen back on the old basket right after "New basket".
+    if (restoredCartRef.current) return;
+    restoredCartRef.current = true;
     const retained = window.localStorage.getItem(storageKey);
     if (retained && carts.some((cart) => cart.id === retained)) {
       const frame = requestAnimationFrame(() => setCartId(retained));
@@ -377,6 +405,7 @@ export function FastCheckoutStation({
             cartId: intent.cartId,
             amountCents: intent.amountCents,
             tenderedCents: intent.tenderedCents,
+            method: intent.method,
             idempotencyKey: intent.idempotencyKey,
           });
         }
@@ -438,6 +467,12 @@ export function FastCheckoutStation({
   };
 
   const startBasket = () => {
+    // An empty basket is already a new basket; making another only leaves strays.
+    if (cartId && summary?.id === cartId && summary.lineCount === 0) {
+      setMessage("This basket is empty. Scan an item.");
+      focusScanner();
+      return;
+    }
     beginIntent({
       scope: "createPosCart",
       registerSessionId,
@@ -492,6 +527,45 @@ export function FastCheckoutStation({
       idempotencyKey: operationKey("exact-cash"),
     });
     setCashGiven("");
+  };
+
+  const completeCard = () => {
+    if (!cartId || !summary || summary.id !== cartId || !summary.linesLoaded) return;
+    setCardStep(false);
+    beginIntent({
+      scope: "completePosSale",
+      cartId,
+      amountCents: summary.totalCents,
+      method: "card",
+      idempotencyKey: operationKey("card"),
+    });
+    setCashGiven("");
+  };
+
+  // The check covers the basket as it stood; a changed basket needs a new look.
+  const basketSignature = summary ? `${summary.id}:${summary.lineCount}:${summary.totalCents}` : "";
+  const minimumAge = summary?.minimumAge ?? null;
+  const idChecked = ageChecked?.basket === basketSignature ? ageChecked : null;
+  const idNeeded = minimumAge !== null && summary?.id === cartId && summary.lineCount > 0 && !idChecked?.passed;
+  const birthAge = ageFromBirthDate(birthDate);
+  const recordIdCheck = () => {
+    if (!cartId || birthAge === null || !basketSignature) return;
+    const signature = basketSignature;
+    startTransition(async () => {
+      const result = await fastRecordAgeCheck({
+        businessId,
+        storeId,
+        cartId,
+        employeeId: cashierId,
+        age: birthAge,
+        idempotencyKey: operationKey("id-check"),
+      });
+      setAgeNote(result.message);
+      if (result.ok) {
+        setAgeChecked({ basket: signature, passed: result.passed });
+        setBirthDate("");
+      }
+    });
   };
 
   useEffect(() => {
@@ -620,8 +694,10 @@ export function FastCheckoutStation({
                 value={cartId}
                 disabled={Boolean(pendingIntent)}
                 onValueChange={(next) => {
+                  if (next === cartId) return;
                   setCartId(next);
                   setSummary(null);
+                  setCardStep(false);
                   setSaleId(null);
                   focusScanner();
                 }}
@@ -696,7 +772,7 @@ export function FastCheckoutStation({
               <div className="space-y-2 py-3 font-sans">
                 <p className="flex items-baseline gap-2 text-xs text-amber-700 dark:text-amber-300">
                   <Dot tone="warn" />
-                  Item list unavailable. Exact cash is off.
+                  Item list unavailable. Payment is off.
                 </p>
                 <button type="button" onClick={refreshSelectedCart} disabled={pending} className={buttonClass}>
                   Refresh items
@@ -729,22 +805,98 @@ export function FastCheckoutStation({
               {cashShort ? "Less than the total" : <>Change <span className="block font-mono text-lg font-medium tabular-nums text-foreground">{money(Math.max(0, (cashGivenCents ?? cashTotal) - cashTotal))}</span></>}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={completeExactCash}
-            disabled={
-              cashShort ||
-              pending ||
-              Boolean(pendingIntent) ||
-              !cartId ||
-              summary?.id !== cartId ||
-              !summary.linesLoaded ||
-              summary.lineCount < 1
-            }
-            className={`${primaryButtonClass} h-12 w-full`}
-          >
-            {cashGivenCents !== null && cashGivenCents > cashTotal ? "Take cash" : "Exact cash"}
-          </button>
+          {idNeeded ? (
+            <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
+              <p className="flex items-baseline gap-2 text-sm font-medium">
+                <Dot tone="warn" />
+                Check ID · must be {minimumAge}+
+              </p>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+                <label className={field}>
+                  Date of birth on the ID
+                  <input
+                    value={birthDate}
+                    onChange={(event) => setBirthDate(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); recordIdCheck(); } }}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="MM/DD/YYYY"
+                    className={`${inputClass} h-11 text-base tabular-nums`}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={recordIdCheck}
+                  disabled={pending || Boolean(pendingIntent) || birthAge === null || !cashierId}
+                  className={`${buttonClass} h-11`}
+                >
+                  ID checked
+                </button>
+              </div>
+              {ageNote || idChecked ? (
+                <p className="text-xs text-muted-foreground" role="status">
+                  {ageNote}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {cardStep ? (
+            <div className="space-y-2 rounded-md border p-3" role="group" aria-label="Card payment">
+              <p className="text-sm">
+                Take <span className="font-mono font-medium tabular-nums">{money(cashTotal)}</span> on the card machine.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setCardStep(false)} disabled={pending} className={`${buttonClass} h-11`}>
+                  Back
+                </button>
+                <button
+                  type="button"
+                  onClick={completeCard}
+                  disabled={pending || Boolean(pendingIntent) || idNeeded}
+                  className={`${primaryButtonClass} h-11`}
+                >
+                  Card approved
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+              <button
+                type="button"
+                onClick={completeExactCash}
+                disabled={
+                  idNeeded ||
+                  cashShort ||
+                  pending ||
+                  Boolean(pendingIntent) ||
+                  !cartId ||
+                  summary?.id !== cartId ||
+                  !summary.linesLoaded ||
+                  summary.lineCount < 1
+                }
+                className={`${primaryButtonClass} h-12 w-full`}
+              >
+                {cashGivenCents !== null && cashGivenCents > cashTotal ? "Take cash" : "Exact cash"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCardStep(true)}
+                disabled={
+                  idNeeded ||
+                  pending ||
+                  Boolean(pendingIntent) ||
+                  !cartId ||
+                  summary?.id !== cartId ||
+                  !summary.linesLoaded ||
+                  summary.lineCount < 1 ||
+                  cashTotal < 1
+                }
+                className={`${buttonClass} h-12 px-6`}
+              >
+                Card
+              </button>
+            </div>
+          )}
           {saleId && changeDue ? (
             <p className="flex items-baseline justify-between gap-3 border-y border-foreground/70 py-2" role="status">
               <span className="text-sm font-medium">Change due</span>

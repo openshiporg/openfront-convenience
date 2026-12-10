@@ -22,6 +22,8 @@ export type FastPosCartSummary = {
   lineCount: number;
   lines: FastPosCartLineSummary[];
   linesLoaded: boolean;
+  /** Highest minimum age among the age-restricted items in the basket; null when none. */
+  minimumAge: number | null;
 };
 
 export type FastPosResult = {
@@ -70,6 +72,7 @@ async function loadCart(
       linesCount: number;
       business: { id: string } | null;
       store: { id: string } | null;
+      restricted: Array<{ variant: { product: { minimumAge: number | null } | null } | null }>;
     } | null;
   }>(
     `
@@ -78,6 +81,9 @@ async function loadCart(
           id cartNumber status totalCents linesCount
           business { id }
           store { id }
+          restricted: lines(where: { variant: { product: { regulatedSaleType: { not: { equals: none } } } } }, take: 250) {
+            variant { product { minimumAge } }
+          }
         }
       }
     `,
@@ -152,6 +158,9 @@ async function loadCart(
     lineCount: cart.linesCount,
     lines,
     linesLoaded,
+    minimumAge: cart.restricted.length
+      ? Math.max(0, ...cart.restricted.map((line) => line.variant?.product?.minimumAge ?? 0))
+      : null,
   };
 }
 
@@ -313,9 +322,12 @@ export async function fastCompleteExactCash(input: {
   amountCents: number;
   /** Cash handed over; the drawer gives the difference back as change. */
   tenderedCents?: number;
+  /** "card": approved on the store's own card machine. Default is cash. */
+  method?: "cash" | "card";
   idempotencyKey: string;
 }): Promise<FastPosResult> {
-  const tenderedCents = input.tenderedCents ?? input.amountCents;
+  const card = input.method === "card";
+  const tenderedCents = card ? input.amountCents : (input.tenderedCents ?? input.amountCents);
   if (!Number.isSafeInteger(tenderedCents) || tenderedCents < input.amountCents) {
     return { ok: false, message: "Cash given is less than the total.", cart: null };
   }
@@ -339,7 +351,7 @@ export async function fastCompleteExactCash(input: {
     return {
       ok: false,
       message:
-        "Basket total changed. Check the basket before retrying cash completion.",
+        "Basket total changed. Check the basket before taking payment.",
       cart,
     };
   }
@@ -362,11 +374,13 @@ export async function fastCompleteExactCash(input: {
         cartId: input.cartId,
         idempotencyKey: input.idempotencyKey,
         tenders: [
-          {
-            method: "cash",
-            amountCents: input.amountCents,
-            tenderedCents,
-          },
+          card
+            ? { method: "credit_card", amountCents: input.amountCents }
+            : {
+                method: "cash",
+                amountCents: input.amountCents,
+                tenderedCents,
+              },
         ],
       },
     },
@@ -385,5 +399,128 @@ export async function fastCompleteExactCash(input: {
     }`,
     cart: null,
     saleId: response.data.completePosSale.id,
+  };
+}
+
+
+/**
+ * The cashier looked at the customer's ID. Records one age check per age rule that
+ * covers a restricted item in the basket; the sale itself still re-checks them.
+ */
+export async function fastRecordAgeCheck(input: {
+  businessId: string;
+  storeId: string;
+  cartId: string;
+  employeeId: string;
+  /** Age in whole years, worked out from the date of birth on the ID. */
+  age: number;
+  idempotencyKey: string;
+}): Promise<{ ok: boolean; passed: boolean; message: string }> {
+  if (!validScope(input) || !input.cartId || !input.employeeId || !Number.isSafeInteger(input.age) || input.age < 0 || input.age > 120) {
+    return { ok: false, passed: false, message: "Enter the date of birth on the ID." };
+  }
+  const loaded = await keystoneClient<{
+    cart: {
+      business: { id: string } | null;
+      store: { id: string } | null;
+      lines: Array<{ variant: { product: { id: string; minimumAge: number | null; categories: Array<{ id: string }> } | null } | null }>;
+    } | null;
+    compliancePolicies: Array<{
+      id: string;
+      minimumAge: number | null;
+      startsAt: string | null;
+      endsAt: string | null;
+      stores: Array<{ id: string }>;
+      products: Array<{ id: string }>;
+      categories: Array<{ id: string }>;
+    }>;
+  }>(
+    `
+      query FastPosAgeRules($id: ID!, $businessId: ID!) {
+        cart(where: { id: $id }) {
+          business { id }
+          store { id }
+          lines(where: { variant: { product: { regulatedSaleType: { not: { equals: none } } } } }, take: 250) {
+            variant { product { id minimumAge categories { id } } }
+          }
+        }
+        compliancePolicies(
+          where: { business: { id: { equals: $businessId } }, policyType: { equals: age_restriction }, status: { equals: active } }
+          take: 500
+        ) {
+          id minimumAge startsAt endsAt
+          stores { id }
+          products { id }
+          categories { id }
+        }
+      }
+    `,
+    { id: input.cartId, businessId: input.businessId },
+  );
+  const cart = loaded.success ? loaded.data.cart : null;
+  if (!loaded.success || !cart || cart.business?.id !== input.businessId || cart.store?.id !== input.storeId) {
+    return { ok: false, passed: false, message: "Basket was not found." };
+  }
+  const now = Date.now();
+  const rules = loaded.data.compliancePolicies.filter(
+    (policy) =>
+      (policy.minimumAge ?? 0) > 0 &&
+      (!policy.startsAt || Date.parse(policy.startsAt) <= now) &&
+      (!policy.endsAt || Date.parse(policy.endsAt) > now) &&
+      (!policy.stores.length || policy.stores.some((store) => store.id === input.storeId)),
+  );
+  const needed = new Map<string, number>();
+  let requiredAge = 0;
+  for (const line of cart.lines) {
+    const product = line.variant?.product;
+    if (!product) continue;
+    requiredAge = Math.max(requiredAge, product.minimumAge ?? 0);
+    const categoryIds = new Set(product.categories.map((category) => category.id));
+    for (const policy of rules) {
+      const scoped = policy.products.length > 0 || policy.categories.length > 0;
+      if (
+        scoped &&
+        !policy.products.some((candidate) => candidate.id === product.id) &&
+        !policy.categories.some((candidate) => categoryIds.has(candidate.id))
+      ) continue;
+      needed.set(policy.id, Math.max(needed.get(policy.id) ?? 0, policy.minimumAge ?? 0));
+      requiredAge = Math.max(requiredAge, policy.minimumAge ?? 0);
+    }
+  }
+  if (!cart.lines.length) return { ok: true, passed: true, message: "No ID needed for this basket." };
+  if (!needed.size) {
+    return { ok: false, passed: false, message: "No age rule covers this item. Add one under Restricted sales." };
+  }
+  const passed = input.age >= requiredAge;
+  for (const policyId of needed.keys()) {
+    const response = await keystoneClient(
+      `
+        mutation FastPosAgeCheck($input: VerifyRestrictedSaleAgeInput!) {
+          verifyRestrictedSaleAge(input: $input) { id status }
+        }
+      `,
+      {
+        input: {
+          businessId: input.businessId,
+          storeId: input.storeId,
+          policyId,
+          cartId: input.cartId,
+          employeeId: input.employeeId,
+          outcome: passed ? "passed" : "failed",
+          method: "visual_check",
+          ageAtVerification: input.age,
+          documentType: "government_id",
+          idempotencyKey: `${input.idempotencyKey}:${policyId}`.slice(0, 200),
+        },
+      },
+    );
+    if (!response.success) {
+      return { ok: false, passed: false, message: response.error || "ID check could not be recorded." };
+    }
+  }
+  return {
+    ok: true,
+    passed,
+    message: passed ? `ID checked · ${requiredAge}+` : `Under ${requiredAge}. Remove the restricted item to continue.`,
   };
 }
