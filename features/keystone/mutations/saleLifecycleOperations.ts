@@ -68,13 +68,13 @@ export async function posSaleReceipt(
       orderBy: { lineNumber: "asc" },
       take: MAX_RECEIPT_LINES + 1,
     }),
-    canReadPayments
-      ? context.prisma.tender.findMany({
-          where: posReceiptChildWhere(scopedSale),
-          orderBy: { createdAt: "asc" },
-          take: MAX_RECEIPT_TENDERS + 1,
-        })
-      : Promise.resolve([]),
+    // How the sale was paid is printed on the customer's receipt, so whoever may read the
+    // sale sees it. Refunds and the provider's payment id still need canReadPayments.
+    context.prisma.tender.findMany({
+      where: posReceiptChildWhere(scopedSale),
+      orderBy: { createdAt: "asc" },
+      take: MAX_RECEIPT_TENDERS + 1,
+    }),
     canReadPayments
       ? context.prisma.refund.findMany({
           where: posReceiptChildWhere(scopedSale),
@@ -134,7 +134,7 @@ export async function posSaleReceipt(
     taxCents: sale.taxCents,
     totalCents: sale.totalCents,
     refundedCents: sale.refundedCents,
-    paymentDetailsAvailable: canReadPayments,
+    paymentDetailsAvailable: true,
     lines: lines.map((line) => ({
       lineNumber: line.lineNumber,
       description: [line.titleSnapshot, line.variantTitleSnapshot]
@@ -158,7 +158,7 @@ export async function posSaleReceipt(
       changeCents: tender.changeCents,
       cardBrand: tender.cardBrand,
       cardLast4: tender.cardLast4,
-      providerPaymentId: tender.providerPaymentId,
+      providerPaymentId: canReadPayments ? tender.providerPaymentId : "",
     })),
     refunds: refunds.map((refund) => ({
       refundNumber: refund.refundNumber,
