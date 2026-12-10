@@ -59,7 +59,8 @@ function PayForm({ total, defaultEmail, scheduledFor, onTimeRejected, onPaid }: 
         <input name="receiptEmail" type="email" autoComplete="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} />
       </label>
       {/* No Link sign-up box: it grew under the card fields on desktop and pushed Pay out from under the click. */}
-      <PaymentElement options={{ wallets: { link: "never" } }} />
+      {/* Tabs, never collapsed: the card fields are on the page at once, not folded behind a "Card" row to tap. */}
+      <PaymentElement options={{ wallets: { link: "never" }, layout: { type: "tabs", defaultCollapsed: false } }} />
       {message ? <p role="alert" className="sf-alert"><span className="sf-dot" data-tone="danger" aria-hidden="true" />{message}</p> : null}
       <button className="sf-btn sf-btn--wide sf-btn--big" disabled={busy || !stripe}>{busy ? "Processing…" : `Pay ${total}`}</button>
     </form>
