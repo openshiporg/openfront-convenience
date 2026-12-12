@@ -17,6 +17,7 @@ import { models } from "./models";
 import { extendGraphqlSchema } from "./mutations";
 import { s3ForcePathStyle } from "./lib/s3-storage";
 import { pooledDatabaseUrl } from './database-url';
+import { withMcpBearerSessions } from './mcp-oauth/session';
 import { throwKeystonePrismaErrors } from './lib/keystonePrismaErrors';
 
 function requiredEnv(name: string): string {
@@ -438,7 +439,8 @@ export default withAuth(
         ),
       basePath,
     },
-    session: sessionStrategy,
+    // MCP OAuth bearer tokens resolve to the approving user; everything else is unchanged.
+    session: withMcpBearerSessions(sessionStrategy),
     graphql: {
       extendGraphqlSchema,
     },

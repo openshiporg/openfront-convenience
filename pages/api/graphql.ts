@@ -1,5 +1,6 @@
 import { keystoneContext } from '../../features/keystone/context'
 import { createYoga, maskError } from "graphql-yoga";
+import { useMcpScopeGuard } from "../../features/keystone/mcp-oauth/guard";
 import { GraphQLError } from "graphql";
 
 // Production masks unexpected errors as "Unexpected error.". A refusal from our own lifecycle and permission code
@@ -41,6 +42,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return keystoneContext.withRequest(req, res);
     },
     multipart: false,
+    // MCP OAuth scopes only narrow: read-only tokens can't mutate, no token can manage credentials.
+    plugins: [useMcpScopeGuard()],
     maskedErrors: { maskError: maskConvenienceError },
   })(req, res);
 }

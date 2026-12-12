@@ -16,6 +16,12 @@ import {
   readBoundedRequestJson,
 } from "@/features/keystone/lib/bounded-request-body";
 import { getBaseUrl } from "@/features/dashboard/lib/getBaseUrl";
+import { authorizeMcpRequest, serveMcp } from "@/features/keystone/mcp-oauth/http";
+
+const MCP_SERVER = {
+  serverInfo: { name: "openfront-convenience-readonly", version: "1.0.0" },
+  capabilities: { tools: { listChanged: false } },
+};
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -101,7 +107,7 @@ function rpcError(id: unknown, code: number, message: string, status = 400): Res
 
 async function executeGraphQL(
   origin: string,
-  cookie: string,
+  auth: Record<string, string>,
   query: string,
   variables?: Record<string, unknown>,
   extra: Record<string, string> = {},
@@ -109,7 +115,7 @@ async function executeGraphQL(
   const graphqlResponse = await fetch(new URL("/api/graphql", origin), {
     method: "POST",
     redirect: "error",
-    headers: { "content-type": "application/json", cookie, ...extra },
+    headers: { "content-type": "application/json", ...auth, ...extra },
     body: JSON.stringify({ query, variables }),
     cache: "no-store",
   });
@@ -161,7 +167,7 @@ function toolResult(value: unknown, isError = false) {
 async function callTool(
   schema: GraphQLSchema,
   origin: string,
-  cookie: string,
+  auth: Record<string, string>,
   name: string,
   input: Record<string, unknown>,
   extra: Record<string, string> = {},
@@ -200,7 +206,7 @@ async function callTool(
     }
     const query = `query McpBoundedRead($take: Int!) { ${operation}(take: $take) { ${fields.join(" ")} } }`;
     try {
-      return toolResult(await executeGraphQL(origin, cookie, query, { take: limit }, extra));
+      return toolResult(await executeGraphQL(origin, auth, query, { take: limit }, extra));
     } catch {
       return toolResult({ error: "The authorized read was denied" }, true);
     }
@@ -224,17 +230,16 @@ export async function POST(
     if (body.jsonrpc !== "2.0" || typeof body.method !== "string") {
       return rpcError(id, -32600, "Invalid JSON-RPC request");
     }
-    const cookie = request.headers.get("cookie") ?? "";
-    if (!await hasAssistantCapability(cookie, undefined, request.headers)) return rpcError(id, -32001, "Forbidden", 403);
+    // OAuth gate: a session cookie or an MCP OAuth bearer token, else the OAuth challenge (401).
+    const authorization = await authorizeMcpRequest(keystoneContext, request, body);
+    if (authorization instanceof Response) return authorization;
+    const auth = authorization.forwardHeaders;
+    // The vertical's own capability check stays: the caller must hold canUseAssistant.
+    const lowerAuth = Object.fromEntries(Object.entries(auth).map(([key, value]) => [key.toLowerCase(), value]));
+    if (!await hasAssistantCapability(lowerAuth.cookie ?? null, undefined, request.headers, lowerAuth)) return rpcError(id, -32001, "Forbidden", 403);
 
-    if (body.method === "initialize") {
-      return response(id, {
-        protocolVersion: "2024-11-05",
-        capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "openfront-convenience-readonly", version: "1.0.0" },
-      });
-    }
-    if (body.method === "notifications/initialized") return response(id, {});
+    // initialize, server/discover, ping, notifications and version checks are answered by serveMcp.
+    return await serveMcp(request, body, MCP_SERVER, async () => {
     if (body.method === "tools/list") return response(id, { tools });
     if (body.method !== "tools/call") return rpcError(id, -32601, "Method not found");
 
@@ -252,7 +257,8 @@ export async function POST(
     // Schema metadata is local and immutable for this build; data access still
     // executes through the authenticated GraphQL endpoint below.
     const schema = keystoneContext.graphql.schema;
-    return response(id, await callTool(schema, origin, cookie, name, input, extra));
+    return response(id, await callTool(schema, origin, auth, name, input, extra));
+    });
   } catch (error) {
     if (error instanceof RequestBodyError) return rpcError(id, -32700, error.message, error.status);
     console.error("MCP request failed", { kind: error instanceof Error ? error.name : "unknown" });

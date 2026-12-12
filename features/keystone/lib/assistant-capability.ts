@@ -5,8 +5,10 @@ export async function assistantCapabilityPrincipal(
   cookieHeader: string | null,
   fetchImpl: typeof fetch = globalThis.fetch,
   sourceHeaders?: { get(name: string): string | null } | null,
+  authHeaders: Record<string, string> = cookieHeader ? { cookie: cookieHeader } : {},
 ): Promise<string | null> {
-  if (!cookieHeader) return null;
+  // The caller is a signed-in session (cookie) or an MCP OAuth bearer token; both resolve to the same user.
+  if (!Object.keys(authHeaders).length) return null;
   // Self-call to this process: loopback with the end user's signed identity when the port is known.
   const loopback = loopbackOrigin();
   const origin = loopback ?? await getBaseUrl();
@@ -14,7 +16,7 @@ export async function assistantCapabilityPrincipal(
     method: "POST",
     headers: {
       "content-type": "application/json",
-      cookie: cookieHeader,
+      ...authHeaders,
       ...(loopback ? internalIdentityHeaders(clientSourceFromHeaders(sourceHeaders)) : {}),
     },
     body: JSON.stringify({
@@ -50,6 +52,7 @@ export async function hasAssistantCapability(
   cookieHeader: string | null,
   fetchImpl: typeof fetch = globalThis.fetch,
   sourceHeaders?: { get(name: string): string | null } | null,
+  authHeaders?: Record<string, string>,
 ): Promise<boolean> {
-  return Boolean(await assistantCapabilityPrincipal(cookieHeader, fetchImpl, sourceHeaders));
+  return Boolean(await assistantCapabilityPrincipal(cookieHeader, fetchImpl, sourceHeaders, authHeaders));
 }

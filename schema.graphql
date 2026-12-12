@@ -8954,6 +8954,129 @@ input ApiKeyOrderByInput {
   updatedAt: OrderDirection
 }
 
+type OAuthApp {
+  id: ID!
+  name: String
+  clientId: String
+  clientSecret: String
+  tokenEndpointAuthMethod: String
+  redirectUris: JSON
+  scopes: JSON
+  webhookUrl: String
+  status: String
+  installUrl: String
+  uninstallUrl: String
+  description: String
+  metadata: JSON
+  developerEmail: String
+  privacyPolicyUrl: String
+  termsOfServiceUrl: String
+  supportUrl: String
+  createdAt: DateTime
+  updatedAt: DateTime
+}
+
+input OAuthAppWhereUniqueInput {
+  id: ID
+  clientId: String
+}
+
+input OAuthAppWhereInput {
+  AND: [OAuthAppWhereInput!]
+  OR: [OAuthAppWhereInput!]
+  NOT: [OAuthAppWhereInput!]
+  id: IDFilter
+  name: StringFilter
+  clientId: StringFilter
+  webhookUrl: StringFilter
+  status: StringNullableFilter
+  installUrl: StringFilter
+  uninstallUrl: StringFilter
+  description: StringFilter
+  developerEmail: StringFilter
+  privacyPolicyUrl: StringFilter
+  termsOfServiceUrl: StringFilter
+  supportUrl: StringFilter
+  createdAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+}
+
+input OAuthAppOrderByInput {
+  id: OrderDirection
+  name: OrderDirection
+  clientId: OrderDirection
+  webhookUrl: OrderDirection
+  status: OrderDirection
+  installUrl: OrderDirection
+  uninstallUrl: OrderDirection
+  description: OrderDirection
+  developerEmail: OrderDirection
+  privacyPolicyUrl: OrderDirection
+  termsOfServiceUrl: OrderDirection
+  supportUrl: OrderDirection
+  createdAt: OrderDirection
+  updatedAt: OrderDirection
+}
+
+type OAuthToken {
+  id: ID!
+  tokenType: String
+  token: String
+  clientId: String
+  user: User
+  scopes: JSON
+  redirectUri: String
+  resource: String
+  expiresAt: DateTime
+  isRevoked: String
+  authorizationCode: String
+  refreshToken: String
+  accessToken: String
+  state: String
+  codeChallenge: String
+  codeChallengeMethod: String
+  createdAt: DateTime
+  updatedAt: DateTime
+}
+
+input OAuthTokenWhereUniqueInput {
+  id: ID
+}
+
+input OAuthTokenWhereInput {
+  AND: [OAuthTokenWhereInput!]
+  OR: [OAuthTokenWhereInput!]
+  NOT: [OAuthTokenWhereInput!]
+  id: IDFilter
+  clientId: StringFilter
+  user: UserWhereInput
+  redirectUri: StringFilter
+  resource: StringFilter
+  expiresAt: DateTimeNullableFilter
+  isRevoked: StringNullableFilter
+  authorizationCode: StringFilter
+  state: StringFilter
+  codeChallenge: StringFilter
+  codeChallengeMethod: StringNullableFilter
+  createdAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+}
+
+input OAuthTokenOrderByInput {
+  id: OrderDirection
+  clientId: OrderDirection
+  redirectUri: OrderDirection
+  resource: OrderDirection
+  expiresAt: OrderDirection
+  isRevoked: OrderDirection
+  authorizationCode: OrderDirection
+  state: OrderDirection
+  codeChallenge: OrderDirection
+  codeChallengeMethod: OrderDirection
+  createdAt: OrderDirection
+  updatedAt: OrderDirection
+}
+
 type AuthenticationThrottle {
   id: ID!
   keyHash: String
@@ -9656,6 +9779,12 @@ type Query {
   apiKey(where: ApiKeyWhereUniqueInput!): ApiKey
   apiKeys(where: ApiKeyWhereInput! = {}, orderBy: [ApiKeyOrderByInput!]! = [], take: Int, skip: Int! = 0, cursor: ApiKeyWhereUniqueInput): [ApiKey!]
   apiKeysCount(where: ApiKeyWhereInput! = {}): Int
+  oAuthApp(where: OAuthAppWhereUniqueInput!): OAuthApp
+  oAuthApps(where: OAuthAppWhereInput! = {}, orderBy: [OAuthAppOrderByInput!]! = [], take: Int, skip: Int! = 0, cursor: OAuthAppWhereUniqueInput): [OAuthApp!]
+  oAuthAppsCount(where: OAuthAppWhereInput! = {}): Int
+  oAuthToken(where: OAuthTokenWhereUniqueInput!): OAuthToken
+  oAuthTokens(where: OAuthTokenWhereInput! = {}, orderBy: [OAuthTokenOrderByInput!]! = [], take: Int, skip: Int! = 0, cursor: OAuthTokenWhereUniqueInput): [OAuthToken!]
+  oAuthTokensCount(where: OAuthTokenWhereInput! = {}): Int
   authenticationThrottle(where: AuthenticationThrottleWhereUniqueInput!): AuthenticationThrottle
   authenticationThrottles(where: AuthenticationThrottleWhereInput! = {}, orderBy: [AuthenticationThrottleOrderByInput!]! = [], take: Int, skip: Int! = 0, cursor: AuthenticationThrottleWhereUniqueInput): [AuthenticationThrottle!]
   authenticationThrottlesCount(where: AuthenticationThrottleWhereInput! = {}): Int

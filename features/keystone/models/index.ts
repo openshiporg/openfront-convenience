@@ -15,6 +15,8 @@
 import { AgeVerification } from "./AgeVerification";
 import { AlertEvaluation } from "./AlertEvaluation";
 import { ApiKey } from "./ApiKey";
+import { OAuthApp } from "./OAuthApp";
+import { OAuthToken } from "./OAuthToken";
 import { AuthenticationThrottle } from "./AuthenticationThrottle";
 import { AuditEvent } from "./AuditEvent";
 import { BankDeposit } from "./BankDeposit";
@@ -205,6 +207,8 @@ export const models = {
   ExportLine,
 
   ApiKey,
+  OAuthApp,
+  OAuthToken,
   AuthenticationThrottle,
   IdempotencyKey,
   AuditEvent,
