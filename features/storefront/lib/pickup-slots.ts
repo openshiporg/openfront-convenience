@@ -187,14 +187,18 @@ export function timeZoneName(timeZone: string | null | undefined, now = new Date
   return `${(zone.split("/").pop() || zone).replace(/_/g, " ")} time`;
 }
 
-export type PickupGroup = { label: string; slots: Array<{ value: string; label: string }> };
+export type PickupGroup = { label: string; slots: Array<{ value: string; label: string; localMinute: number; offsetMinutes: number }> };
 
 /** The slots by day, as the two dropdowns show them. */
 export function groupPickupSlots(slots: Date[], timeZone: string | null | undefined, now = new Date()): PickupGroup[] {
   const groups: PickupGroup[] = [];
+  const read = clockReader(safeZone(timeZone));
   for (const slot of slots) {
     const label = pickupDayLabel(slot, timeZone, now);
-    const entry = { value: slot.toISOString(), label: pickupClockLabel(slot, timeZone) };
+    // Keep the business clock and its UTC offset independent of the displayed label.
+    const { date, minutes } = read(slot);
+    const offsetMinutes = Date.parse(date + "T00:00:00Z") / 60_000 + minutes - Math.floor(slot.getTime() / 60_000);
+    const entry = { value: slot.toISOString(), label: pickupClockLabel(slot, timeZone), localMinute: minutes, offsetMinutes };
     const group = groups.find((item) => item.label === label);
     if (group) group.slots.push(entry);
     else groups.push({ label, slots: [entry] });

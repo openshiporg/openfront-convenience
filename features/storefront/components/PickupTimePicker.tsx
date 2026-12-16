@@ -72,9 +72,12 @@ export function CheckoutPickup({ total, defaultEmail, place, times, saved }: { t
                       aria-selected={entry.label === group?.label}
                       className="sf-chip"
                       onClick={() => {
-                        // Keep the same clock time on the new day when that day offers it.
-                        const clock = group?.slots.find((slot) => slot.value === value)?.label;
-                        setChosen((entry.slots.find((slot) => slot.label === clock) ?? entry.slots[0]).value);
+                        if (entry.slots.some((slot) => slot.value === value)) return;
+                        const current = group?.slots.find((slot) => slot.value === value);
+                        const matches = entry.slots.filter((slot) => slot.localMinute === current?.localMinute);
+                        // A repeated clock time has two instants. Prefer the current offset when offered.
+                        const sameOffset = matches.find((slot) => slot.offsetMinutes === current?.offsetMinutes);
+                        setChosen((sameOffset ?? matches[0] ?? entry.slots[0]).value);
                       }}
                     >
                       {entry.label}
