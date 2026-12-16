@@ -199,6 +199,20 @@ export function groupPickupSlots(slots: Date[], timeZone: string | null | undefi
     if (group) group.slots.push(entry);
     else groups.push({ label, slots: [entry] });
   }
+  // At a fall-back transition two distinct instants can share a clock label.
+  for (const group of groups) {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const slot of group.slots) {
+      if (seen.has(slot.label)) repeated.add(slot.label);
+      seen.add(slot.label);
+    }
+    if (!repeated.size) continue;
+    const format = new Intl.DateTimeFormat("en-US", { timeZone: safeZone(timeZone), hour: "numeric", minute: "2-digit", timeZoneName: "shortOffset" });
+    for (const slot of group.slots) {
+      if (repeated.has(slot.label)) slot.label = format.format(new Date(slot.value));
+    }
+  }
   return groups;
 }
 

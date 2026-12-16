@@ -81,3 +81,18 @@ test("settings: defaults, bounds and closed-date parsing", () => {
   assert.equal(parseClosedDates("2026-02-30"), null);
   assert.deepEqual(parseClosedDates(""), []);
 });
+
+test("repeated pickup clocks distinguish both offsets without changing slot values", () => {
+  const slots = [at("2026-11-01T05:30Z"), at("2026-11-01T06:30Z"), at("2026-11-01T07:30Z")];
+  const [group] = groupPickupSlots(slots, zone, slots[0]);
+  assert.deepEqual(group.slots.map(s => s.value), slots.map(s => s.toISOString()));
+  assert.match(group.slots[0].label, /GMT-4$/);
+  assert.match(group.slots[1].label, /GMT-5$/);
+  assert.equal(group.slots[2].label, "2:30 AM");
+});
+
+test("the same pickup clock on different days needs no offset", () => {
+  const slots = [at("2026-11-02T06:30Z"), at("2026-11-03T06:30Z")];
+  const groups = groupPickupSlots(slots, zone, slots[0]);
+  assert.deepEqual(groups.map(g => g.slots[0].label), ["1:30 AM", "1:30 AM"]);
+});
