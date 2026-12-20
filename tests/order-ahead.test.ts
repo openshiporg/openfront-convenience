@@ -96,3 +96,25 @@ test("the same pickup clock on different days needs no offset", () => {
   const groups = groupPickupSlots(slots, zone, slots[0]);
   assert.deepEqual(groups.map(g => g.slots[0].label), ["1:30 AM", "1:30 AM"]);
 });
+
+test("a short Sunday is still tomorrow late on Saturday, not Monday", () => {
+  const now = at("2026-03-08T04:30Z");
+  assert.equal(pickupTimeLabel(at("2026-03-08T16:00Z"), zone, now), "Tomorrow 12:00 PM");
+  assert.equal(pickupTimeLabel(at("2026-03-09T16:00Z"), zone, now), "Mon, Mar 9 12:00 PM");
+});
+
+test("a long Sunday still has Monday as tomorrow", () => {
+  assert.equal(pickupTimeLabel(at("2026-11-02T17:00Z"), zone, at("2026-11-01T04:30Z")), "Tomorrow 12:00 PM");
+});
+
+test("seven store dates include the short day but not next Saturday", () => {
+  const open = { ...hours, sunday: "7am – 10pm" };
+  const result = hoursWithClosedDates(open, zone, { ...settings, closedDates: ["2026-03-08", "2026-03-14"] }, at("2026-03-08T04:30Z"));
+  assert.equal(result.sunday, "Closed");
+  assert.equal(result.saturday, open.saturday);
+  assert.equal(open.sunday, "7am – 10pm");
+});
+
+test("seven store dates include Saturday after a long Sunday", () => {
+  assert.equal(hoursWithClosedDates(hours, zone, { ...settings, closedDates: ["2026-11-07"] }, at("2026-11-01T04:30Z")).saturday, "Closed");
+});

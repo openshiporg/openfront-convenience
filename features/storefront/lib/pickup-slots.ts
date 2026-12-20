@@ -70,9 +70,9 @@ function clockReader(timeZone: string) {
   };
 }
 
-const previousDate = (date: string) => {
+const shiftDate = (date: string, offset: number) => {
   const [year, month, day] = date.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, day - 1)).toISOString().slice(0, 10);
+  return new Date(Date.UTC(year, month - 1, day + offset)).toISOString().slice(0, 10);
 };
 
 /** Whether the doors are open at this store-local date, weekday and minute. A closed date overrides the weekly hours. */
@@ -81,7 +81,7 @@ function openAt(hours: Hours, closed: Set<string>, clock: { date: string; day: n
   if (today?.kind === "always") return true;
   if (today?.kind === "range" && clock.minutes >= today.open && clock.minutes < today.close) return true;
   // Last night's hours that run past midnight ("6pm – 2am").
-  const yesterday = closed.has(previousDate(clock.date)) ? null : parseHours(hours[STOREFRONT_DAYS[(clock.day + 6) % 7]] ?? "");
+  const yesterday = closed.has(shiftDate(clock.date, -1)) ? null : parseHours(hours[STOREFRONT_DAYS[(clock.day + 6) % 7]] ?? "");
   return yesterday?.kind === "range" && yesterday.close > 1440 && clock.minutes < yesterday.close - 1440;
 }
 
@@ -149,14 +149,14 @@ export function checkPickupTime(hours: Hours | null | undefined, timeZone: strin
   return { ok: true, scheduledFor: at };
 }
 
-const dayKey = (at: Date, zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
-
 /** "Today", "Tomorrow" or "Sat, Dec 5", on the store's calendar. */
 export function pickupDayLabel(at: Date | string, timeZone: string | null | undefined, now = new Date()) {
   const zone = safeZone(timeZone);
-  const key = dayKey(new Date(at), zone);
-  if (key === dayKey(now, zone)) return "Today";
-  if (key === dayKey(new Date(now.getTime() + 86_400_000), zone)) return "Tomorrow";
+  const read = clockReader(zone);
+  const key = read(new Date(at)).date;
+  const today = read(now).date;
+  if (key === today) return "Today";
+  if (key === shiftDate(today, 1)) return "Tomorrow";
   return new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric" }).format(new Date(at));
 }
 
@@ -228,10 +228,10 @@ export function hoursWithClosedDates<T extends Hours>(hours: T, timeZone: string
   if (!settings.closedDates.length) return hours;
   const read = clockReader(safeZone(timeZone));
   const closed = new Set(settings.closedDates);
+  const today = read(now);
   const result = { ...hours };
   for (let offset = 0; offset < PICKUP_DAYS; offset += 1) {
-    const clock = read(new Date(now.getTime() + offset * 86_400_000));
-    if (closed.has(clock.date)) (result as Hours)[STOREFRONT_DAYS[clock.day]] = "Closed";
+    if (closed.has(shiftDate(today.date, offset))) (result as Hours)[STOREFRONT_DAYS[(today.day + offset) % 7]] = "Closed";
   }
   return result;
 }
