@@ -96,11 +96,17 @@ function CounterNote({ arrived = false, onlinePickup = false }: { arrived?: bool
   );
 }
 
-export async function ShopPage({ searchParams }: { searchParams: Search }) {
+// Match storefrontCatalog's page ceiling before sending the GraphQL Int.
+const maxCatalogPage = 10_000;
+type ShopSearch = Partial<Record<"q" | "category" | "page" | "from", string | string[]>>;
+const firstValue = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
+
+export async function ShopPage({ searchParams }: { searchParams: Promise<ShopSearch> }) {
   const search = await searchParams;
-  const query = (search.q ?? "").slice(0, 100);
-  const category = search.category ?? "";
-  const page = Math.max(1, Number.parseInt(search.page ?? "1", 10) || 1);
+  const query = firstValue(search.q).trim().slice(0, 100);
+  const category = firstValue(search.category).trim().slice(0, 100);
+  const rawPage = firstValue(search.page);
+  const page = /^\d+$/.test(rawPage) ? Math.min(maxCatalogPage, Math.max(1, Number(rawPage))) : 1;
   const [data, projection, current, lastOrder] = await Promise.all([
     catalog({ search: query || undefined, category: category || undefined, page }),
     getPublicStorefrontProjection(),
@@ -108,18 +114,22 @@ export async function ShopPage({ searchParams }: { searchParams: Search }) {
     lastWebOrder(),
   ]);
   const products = data?.products ?? [];
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  const pages = data ? Math.min(maxCatalogPage, Math.max(1, Math.ceil(data.total / data.pageSize))) : 1;
   const onlinePickup = Boolean(data?.onlinePickup);
-  const href = (next: { page?: number }) => {
+  const from = search.from === "basket" || search.from === "checkout" ? search.from : undefined;
+  const arrived = Boolean(from);
+  const href = (next: { page?: number; from?: string }) => {
     const params = new URLSearchParams();
     if (query) params.set("q", query);
     if (category) params.set("category", category);
     if (next.page && next.page > 1) params.set("page", String(next.page));
+    if (next.from) params.set("from", next.from);
     const value = params.toString();
     return value ? `/shop?${value}` : "/shop";
   };
+  // A bookmarked page can disappear when the matching catalog shrinks.
+  if (data && page > pages) redirect(href({ page: pages, from }));
   const madeInStore = new Set(projection.categories.flatMap((entry) => entry.products.filter((product) => product.preparedFood).map((product) => product.id)));
-  const arrived = search.from === "basket" || search.from === "checkout";
   const reorderData = lastOrder ? await firstPage() : null;
   return (
     <ShopShell active={category} query={query}>
