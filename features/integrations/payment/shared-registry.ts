@@ -42,5 +42,4 @@ function sharedAdapter(key: string, supportsWebhooks: boolean): PaymentProviderA
 export const sharedRegistryPaymentAdapters: PaymentProviderAdapter[] = [
   sharedAdapter("stripe", true),
   sharedAdapter("paypal", false),
-  sharedAdapter("manual", false),
 ];

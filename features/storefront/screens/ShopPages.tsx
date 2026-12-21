@@ -33,6 +33,9 @@ type Search = Promise<{ q?: string; category?: string; page?: string; error?: st
 // Error codes map to fixed text; the query string is never rendered.
 const errorMessages: Record<string, string> = {
   basket: "Cart could not be updated",
+  paid: "This basket has already been paid. Check your order before shopping again.",
+  processing: "Payment is processing. Wait for confirmation before editing your cart.",
+  unresolved: "Payment could not be verified. Contact the store before paying again.",
   signup: "Account could not be created",
   exists: "An account with this email already exists.",
   unavailable: "Sign in is unavailable right now. Try again in a moment.",
@@ -411,6 +414,8 @@ export async function CheckoutPage() {
         <div className="sf-checkout">
           <div className="sf-checkout__main">
             <CheckoutPickup
+              key={JSON.stringify([current.id, current.totalCents, current.currencyCode, current.revision])}
+              quote={{ cartId: current.id, amountCents: current.totalCents, currencyCode: current.currencyCode, revision: current.revision }}
               total={money(current.totalCents, current.currencyCode)}
               defaultEmail={user?.email ?? ""}
               place={pickupPlace(projection.location)}

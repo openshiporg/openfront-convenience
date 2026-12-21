@@ -48,7 +48,7 @@ export async function PaymentsPage({ searchParams }: { searchParams: PlatformSea
         ? { tone: "danger", label: `${short} short` }
         : queue.length
           ? { tone: "info", label: `${queue.length} to approve` }
-          : { tone: "ok", label: "Settlements approved" }
+          : { tone: "ok", label: "No pending settlement reviews" }
     : null;
   const reconciliationRows = rows.some((row) => row.detail === RECONCILIATION);
 
@@ -56,6 +56,9 @@ export async function PaymentsPage({ searchParams }: { searchParams: PlatformSea
     <PlatformPage title="Payments" {...state} showMetrics={false} state={pageState}>
       {projection ? (
         <>
+          {controls.unsupportedPaymentProviders?.map((provider) => (
+            <NoteLine key={provider.id}>{provider.label} ({provider.detail}): manual pay at pickup is unsupported. If this was your Stripe pickup provider, verify the original account, then save Stripe as active under this same code. Keep only one Stripe pickup provider active.</NoteLine>
+          ))}
           <ActionBar>
             {providers.length ? (
               <Disclosure label="Reconcile settlement" title="Reconcile provider settlement" primary>
@@ -225,7 +228,7 @@ function ProviderForm({ projection }: { projection: PlatformProjection }) {
       <HiddenScope projection={projection} returnPath={path} />
       <TextField label="Provider name" name="name" required />
       <TextField label="Code" name="code" required />
-      <EnumField label="Adapter" name="adapterKey" values={[{ value: "manual_external", label: "Manual external terminal" }, { value: "hmac_json_v1", label: "Signed HMAC JSON v1" }, { value: "stripe", label: "Stripe (online pickup)" }, { value: "paypal", label: "PayPal" }, { value: "manual", label: "Manual (pay at pickup)" }]} />
+      <EnumField label="Adapter" name="adapterKey" values={[{ value: "manual_external", label: "Manual external terminal" }, { value: "hmac_json_v1", label: "Signed HMAC JSON v1" }, { value: "stripe", label: "Stripe (online pickup)" }, { value: "paypal", label: "PayPal (not for online pickup)" }]} />
       <TextField label="Credential reference" name="credentialReference" placeholder="env://PAYMENT_WEBHOOK_KEY" />
       <EnumField label="Initial state" name="activate" values={[{ value: "true", label: "Active" }, { value: "false", label: "Configured only" }]} />
     </FormGrid>

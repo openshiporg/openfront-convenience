@@ -7,17 +7,16 @@ import type { Context } from ".keystone/types";
 
 import { calculateLineAmounts } from "../lib/money";
 import { addQuantities, compareQuantities } from "../lib/quantity";
-import { assertPaymentMatches, assertPickupEligible, pickupRevision } from "../lib/pickupPolicy";
+import { assertPaymentMatches, assertPickupEligible, pickupQuoteRevision, pickupRevision } from "../lib/pickupPolicy";
 import { findEffectivePriceEntry, findEffectiveTaxRate } from "../lib/retailPricing";
 import {
   cancelPayment,
-  capturePayment,
   createPayment,
   getPaymentStatus,
 } from "../utils/paymentProviderAdapter";
 import { getPublicPaymentProviderConfig, isPaymentProviderConfigured } from "../utils/paymentProviderConfig";
 import { consumeInventoryLots } from "./inventoryPosting";
-import { assertProof, currentCustomerId, ensureCustomerLoyaltyAccount, publishedStore } from "./storefrontOperations";
+import { assertBasketEditProof, assertProof, currentCustomerId, ensureCustomerLoyaltyAccount, publishedStore } from "./storefrontOperations";
 import { assertStorePermission, type Session } from "../access";
 import { requireSession } from "./operationRunner";
 import { storefrontHoursFromMetadata } from "../../storefront/lib/storefront-settings";
@@ -43,12 +42,20 @@ export function normalizeReceiptEmail(value: unknown): string | null {
 }
 const CART_ID = /^[a-zA-Z0-9-]{10,64}$/;
 
+type QuoteInput = { cartId: string; token: string; amountCents: number; currencyCode: string; revision: string };
+// Storefront money() renders cents / 100. Never use that label for a zero- or three-decimal currency.
+function supportsCentDisplay(currency: string) {
+  return /^[A-Z]{3}$/.test(currency) && new Intl.NumberFormat("en-US", { style: "currency", currency }).resolvedOptions().maximumFractionDigits === 2;
+}
+const REVIEW = "Basket changed. Review checkout again before paying.";
+
 type PickupPayment = {
   providerId: string;
   paymentId: string;
   amountCents: number;
   currencyCode: string;
   revision: string;
+  quoteRevision?: string; // absent on historical payments only
 };
 
 export function readPickupPayment(metadata: unknown): PickupPayment | null {
@@ -58,9 +65,11 @@ export function readPickupPayment(metadata: unknown): PickupPayment | null {
   const p = value as Record<string, unknown>;
   if (
     typeof p.providerId !== "string" || typeof p.paymentId !== "string" || typeof p.currencyCode !== "string" ||
-    typeof p.revision !== "string" || !Number.isSafeInteger(p.amountCents)
+    typeof p.revision !== "string" || !Number.isSafeInteger(p.amountCents) ||
+    ("quoteRevision" in p && (typeof p.quoteRevision !== "string" || !/^[a-f0-9]{64}$/.test(p.quoteRevision)))
   ) return null;
-  return { providerId: p.providerId, paymentId: p.paymentId, amountCents: p.amountCents as number, currencyCode: p.currencyCode, revision: p.revision };
+  return { providerId: p.providerId, paymentId: p.paymentId, amountCents: p.amountCents as number, currencyCode: p.currencyCode, revision: p.revision,
+    ...(typeof p.quoteRevision === "string" ? { quoteRevision: p.quoteRevision } : {}) };
 }
 
 const cartLineInclude = {
@@ -76,7 +85,7 @@ async function onlineProvider(db: Prisma.TransactionClient | Context["prisma"], 
   });
   if (providers.length !== 1) throw new Error("Online pickup payment is not available");
   const provider = providers[0];
-  if (!isPaymentProviderConfigured(provider.createPaymentFunction) || provider.getPaymentStatusFunction !== "stripe" || provider.capturePaymentFunction !== "stripe") {
+  if (provider.adapterKey !== "stripe" || !isPaymentProviderConfigured(provider.createPaymentFunction) || provider.getPaymentStatusFunction !== "stripe" || provider.capturePaymentFunction !== "stripe") {
     throw new Error("Online pickup payment is not available");
   }
   return provider;
@@ -127,41 +136,74 @@ async function assertStock(db: Prisma.TransactionClient, store: { id: string; pr
   }
 }
 
+function checkoutMetadata(value: unknown): Record<string, unknown> {
+  if (value == null) return {};
+  if (typeof value !== "object" || Array.isArray(value)) throw new Error(UNRESOLVED_PICKUP);
+  return value as Record<string, unknown>;
+}
+
+// Same user → basket order as edits. Lock the cart row before reading metadata:
+// retirement compares and swaps that row without taking the advisory lock.
+async function lockedCheckout(db: Prisma.TransactionClient, context: Context, cartId: string, token: string) {
+  const userId = await currentCustomerId(db, context, true);
+  await db.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`customer-basket:${cartId}`}))::text`);
+  const { business, store } = await publishedStore(db);
+  await db.$queryRaw(Prisma.sql`SELECT id FROM "Cart" WHERE id = ${cartId} FOR UPDATE`);
+  const cart = await db.cart.findUnique({ where: { id: cartId } });
+  if (!cart || cart.businessId !== business.id || cart.storeId !== store.id || cart.status !== "open") {
+    throw new Error("Basket unavailable");
+  }
+  assertProof(cart, token, userId);
+  const meta = checkoutMetadata(cart.metadata);
+  const existing = readPickupPayment(meta);
+  if (("pickupPayment" in meta && !existing) || ("pickupRetired" in meta && typeof meta.pickupRetired !== "string")) {
+    throw new Error(UNRESOLVED_PICKUP);
+  }
+  return { cart, store, meta, existing, businessId: business.id };
+}
+
 /**
  * Starts (or resumes) the Stripe payment for a basket. The charge amount is
  * always recomputed server-side from live prices, never taken from the client.
  */
-export async function startStorefrontPickupPayment(_root: unknown, args: { input: { cartId: string; token: string } }, context: Context) {
+export async function startStorefrontPickupPayment(_root: unknown, args: { input: QuoteInput }, context: Context) {
   const { cartId, token } = args.input;
   if (!PROOF.test(token) || !CART_ID.test(cartId)) throw new Error("Basket unavailable");
   const prepared = await context.prisma.$transaction(async (db) => {
-    const userId = await currentCustomerId(db, context, true);
-    await db.$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`customer-basket:${cartId}`}))::text`);
-    const { business, store } = await publishedStore(db);
-    const cart = await db.cart.findUnique({ where: { id: cartId } });
-    if (!cart) throw new Error("Basket unavailable");
-    assertProof(cart, token, userId);
-    if (cart.businessId !== business.id || cart.storeId !== store.id || cart.status !== "open") throw new Error("Basket unavailable");
-    const existing = readPickupPayment(cart.metadata);
+    const { cart, store, existing, meta, businessId } = await lockedCheckout(db, context, cartId, token);
+    const provider = await onlineProvider(db, businessId);
+    const lines = await db.cartLine.findMany({ where: { cartId }, ...cartLineInclude });
+    if (!supportsCentDisplay(cart.currencyCode)) throw new Error("Online pickup is unavailable for this currency.");
+    if (store.currencyCode !== cart.currencyCode || cart.currencyCode !== args.input.currencyCode ||
+        cart.totalCents !== args.input.amountCents || pickupQuoteRevision(lines, cart) !== args.input.revision) {
+      throw new Error(REVIEW);
+    }
+    if (existing) {
+      if (existing.quoteRevision !== args.input.revision || provider.id !== existing.providerId || cart.currencyCode !== existing.currencyCode ||
+          cart.totalCents !== existing.amountCents || pickupRevision(lines, cart.totalCents) !== existing.revision) {
+        throw new Error(UNRESOLVED_PICKUP);
+      }
+    }
     const priced = await repriceCart(db, cart, store);
     await assertStock(db, store, priced.lines);
     if (priced.totalCents < 50) throw new Error("Order total is too small to pay online");
-    const provider = await onlineProvider(db, business.id);
     const revision = pickupRevision(priced.lines, priced.totalCents);
-    return { cart, store, provider, existing, revision, totalCents: priced.totalCents, currencyCode: cart.currencyCode };
+    const quoteRevision = pickupQuoteRevision(priced.lines, priced);
+    // Roll back repricing rather than rebinding an outstanding payment to a new quote.
+    if (existing && (existing.revision !== revision || existing.quoteRevision !== quoteRevision)) {
+      throw new Error("Prices changed. If you have not paid, edit your cart to review the new total. Otherwise check your order with the store.");
+    }
+    // Commit the fresh prices for a new review, without creating a provider attempt.
+    if (quoteRevision !== args.input.revision || priced.totalCents !== args.input.amountCents) return null;
+    return { cart, provider, existing, revision, quoteRevision, totalCents: priced.totalCents, currencyCode: cart.currencyCode, retired: typeof meta.pickupRetired === "string" ? meta.pickupRetired : undefined };
   });
 
-  const { cart, provider, existing, revision, totalCents, currencyCode } = prepared;
-  const cartMeta = (cart.metadata && typeof cart.metadata === "object" && !Array.isArray(cart.metadata) ? cart.metadata : {}) as Record<string, unknown>;
-  let retired = typeof cartMeta.pickupRetired === "string" ? cartMeta.pickupRetired : null;
-  if (existing && existing.revision !== revision) {
-    // The basket changed since this payment began: retire the old attempt before starting another.
-    await retirePickupPayment(context, cart.id, provider, existing);
-    retired = existing.paymentId;
-  }
+  if (!prepared) return { reviewRequired: true };
+  const { cart, provider, existing, revision, quoteRevision, totalCents, currencyCode, retired } = prepared;
   // After a retired attempt the key names it, so returning to an earlier basket never replays a cancelled intent.
   const idempotencyKey = `pickup-${cart.id}-${revision.slice(0, 24)}${retired ? `-${retired}` : ""}`;
-  const created: any = await createPayment({
+  // Never reissue a bound attempt, even after provider idempotency retention expires.
+  const created: any = existing ? await resumePickup(provider, existing) : await createPayment({
     provider,
     order: { id: cart.id, orderNumber: cart.cartNumber },
     amount: totalCents,
@@ -170,28 +212,135 @@ export async function startStorefrontPickupPayment(_root: unknown, args: { input
   });
   const paymentId = created?.paymentIntentId;
   const clientSecret = created?.clientSecret;
-  if (typeof paymentId !== "string" || !paymentId.startsWith("pi_") || typeof clientSecret !== "string") {
+  if (typeof paymentId !== "string" || !/^pi_[A-Za-z0-9]+$/.test(paymentId) || typeof clientSecret !== "string" ||
+      !clientSecret.startsWith(paymentId + "_secret_") || clientSecret.length <= paymentId.length + 8) {
     throw new Error("Payment could not be started");
   }
   const config = getPublicPaymentProviderConfig("stripe");
   if (!config) throw new Error("Online pickup payment is not available");
-  const pickupPayment: PickupPayment = { providerId: provider.id, paymentId, amountCents: totalCents, currencyCode, revision };
-  await context.prisma.cart.update({
-    where: { id: cart.id },
-    data: { metadata: { ...cartMeta, pickupPayment, ...(retired ? { pickupRetired: retired } : {}) } as Prisma.InputJsonValue },
+  const pickupPayment: PickupPayment = { providerId: provider.id, paymentId, amountCents: totalCents, currencyCode, revision, quoteRevision };
+  // Provider I/O stays outside both transactions. A response is not permission
+  // to overwrite a later edit, retirement, receipt address or winning attempt.
+  await context.prisma.$transaction(async (db) => {
+    const { cart: live, store, meta, existing: active } = await lockedCheckout(db, context, cartId, token);
+    const lines = await db.cartLine.findMany({ where: { cartId }, ...cartLineInclude });
+    assertPickupEligible(lines);
+    if (live.businessId !== cart.businessId || live.storeId !== cart.storeId ||
+        (await onlineProvider(db, live.businessId!)).id !== provider.id ||
+        live.totalCents !== totalCents || live.currencyCode !== currencyCode || store.currencyCode !== currencyCode ||
+        pickupQuoteRevision(lines, live) !== quoteRevision || (active && active.quoteRevision !== quoteRevision) ||
+        pickupRevision(lines, live.totalCents) !== revision || meta.pickupRetired !== retired ||
+        (existing && (!active || existing.paymentId !== paymentId)) ||
+        (active && (active.paymentId !== paymentId || active.providerId !== provider.id ||
+          active.revision !== revision || active.amountCents !== totalCents || active.currencyCode !== currencyCode))) {
+      throw new Error("Basket changed while payment was starting. Refresh checkout.");
+    }
+    if (!active) await db.cart.update({ where: { id: cartId }, data: {
+      metadata: { ...meta, pickupPayment } as Prisma.InputJsonValue,
+    } });
   });
-  return { clientSecret, publishableKey: config.publishableKey, paymentId, amountCents: totalCents, currencyCode };
+  return { cartId, revision: quoteRevision, clientSecret, publishableKey: config.publishableKey, paymentId, amountCents: totalCents, currencyCode };
+}
+
+// Last server check on Pay. Save both details only for the reviewed attempt.
+// No provider requests, capture or confirmation happen inside this transaction.
+export async function validateStorefrontPickupQuote(_root: unknown, args: { input: QuoteInput & {
+  paymentId: string; email?: string | null; scheduledFor?: string | null;
+} }, context: Context) {
+  const { cartId, token, paymentId, amountCents, currencyCode, revision } = args.input;
+  if (!PROOF.test(token) || !CART_ID.test(cartId)) throw new Error("Basket unavailable");
+  const email = normalizeReceiptEmail(args.input.email);
+  // Authenticate before observing. Recheck the same attempt under lock after I/O.
+  const observed = await context.prisma.$transaction(async (db) => {
+    const { existing, businessId } = await lockedCheckout(db, context, cartId, token);
+    if (!existing || existing.paymentId !== paymentId || existing.quoteRevision !== revision ||
+        existing.amountCents !== amountCents || existing.currencyCode !== currencyCode) throw new Error(REVIEW);
+    return { payment: existing, provider: await onlineProvider(db, businessId) };
+  });
+  const status = await observePickup(observed.provider, observed.payment);
+  if (status.status !== "requires_payment_method") throw new Error(UNRESOLVED_PICKUP);
+  return context.prisma.$transaction(async (db) => {
+    const { cart, store, existing, meta, businessId } = await lockedCheckout(db, context, cartId, token);
+    if (!supportsCentDisplay(currencyCode) || !existing || !sameAttempt(existing, observed.payment) || paymentId !== existing.paymentId || amountCents !== existing.amountCents ||
+        currencyCode !== existing.currencyCode || revision !== existing.quoteRevision ||
+        store.currencyCode !== currencyCode || cart.currencyCode !== currencyCode || cart.totalCents !== amountCents ||
+        (await onlineProvider(db, businessId)).id !== existing.providerId) throw new Error(REVIEW);
+    const lines = await db.cartLine.findMany({ where: { cartId }, ...cartLineInclude });
+    if (pickupQuoteRevision(lines, cart) !== revision || pickupRevision(lines, cart.totalCents) !== existing.revision) throw new Error(REVIEW);
+    const priced = await repriceCart(db, cart, store);
+    if (priced.totalCents !== amountCents || pickupQuoteRevision(priced.lines, priced) !== revision ||
+        pickupRevision(priced.lines, priced.totalCents) !== existing.revision) {
+      throw new Error("Prices changed. If you have not paid, edit your cart to review the new total. Otherwise check your order with the store.");
+    }
+    await assertStock(db, store, priced.lines);
+    const checked = checkPickupTime(storefrontHoursFromMetadata(store.metadata), store.timezone, pickupSettingsFromMetadata(store.metadata), args.input.scheduledFor ?? null);
+    if (!checked.ok) throw new GraphQLError(checked.message, { extensions: { code: "BAD_USER_INPUT" } });
+    if (!cart.expiresAt || cart.expiresAt <= new Date()) throw new Error("Basket unavailable");
+    const next = { ...meta };
+    if (email) next.receiptEmail = email; else delete next.receiptEmail;
+    await db.cart.update({ where: { id: cartId }, data: { scheduledFor: checked.scheduledFor, metadata: next as Prisma.InputJsonValue } });
+    return { ok: true, expiresAt: cart.expiresAt.getTime() };
+  });
+}
+
+const UNRESOLVED_PICKUP = "Payment could not be verified. Contact the store before trying another payment.";
+
+function requirePickupProvider(provider: any, payment: PickupPayment) {
+  if (!provider || provider.id !== payment.providerId || provider.status !== "active" || provider.adapterKey !== "stripe" ||
+      provider.createPaymentFunction !== "stripe" || provider.getPaymentStatusFunction !== "stripe" ||
+      provider.capturePaymentFunction !== "stripe") throw new Error(UNRESOLVED_PICKUP);
+}
+
+function sameAttempt(a: PickupPayment, b: PickupPayment) {
+  return a.paymentId === b.paymentId && a.providerId === b.providerId && a.revision === b.revision &&
+    a.quoteRevision === b.quoteRevision && a.currencyCode === b.currencyCode && a.amountCents === b.amountCents;
+}
+
+// Only complete, consistent evidence can authorize posting, retry or cancellation.
+// Authorization and other pending states confer no rights, even on a money mismatch.
+async function observePickup(provider: any, payment: PickupPayment) {
+  requirePickupProvider(provider, payment);
+  if (!/^pi_[A-Za-z0-9]+$/.test(payment.paymentId)) throw new Error(UNRESOLVED_PICKUP);
+  const result: any = await getPaymentStatus({ provider, paymentId: payment.paymentId });
+  const status = result?.status;
+  if (["processing", "requires_action", "requires_confirmation", "requires_capture"].includes(status)) {
+    return { status: "processing" as const };
+  }
+  const raw = result?.data;
+  if (!["succeeded", "requires_payment_method", "canceled"].includes(status) ||
+      !Number.isSafeInteger(payment.amountCents) || payment.amountCents <= 0 || !/^[A-Z]{3}$/.test(payment.currencyCode) ||
+      result.amount !== payment.amountCents || result.currencyCode !== payment.currencyCode ||
+      raw?.id !== payment.paymentId || raw.status !== status || raw.amount !== payment.amountCents ||
+      raw.currency !== payment.currencyCode.toLowerCase() || raw.amount_capturable !== 0 ||
+      raw.amount_received !== (status === "succeeded" ? payment.amountCents : 0)) throw new Error(UNRESOLVED_PICKUP);
+  return { status: status as "succeeded" | "requires_payment_method" | "canceled", raw, card: result.card };
+}
+
+async function resumePickup(provider: any, payment: PickupPayment) {
+  const result = await observePickup(provider, payment);
+  if (result.status !== "requires_payment_method") throw new Error(UNRESOLVED_PICKUP);
+  return { paymentIntentId: payment.paymentId, clientSecret: result.raw.client_secret };
 }
 
 async function retirePickupPayment(context: Context, cartId: string, provider: any, payment: PickupPayment) {
-  const status: any = await getPaymentStatus({ provider, paymentId: payment.paymentId });
-  if (status?.status === "succeeded" || status?.status === "processing") {
-    throw new Error("This basket has already been paid; it cannot be changed");
+  const { status } = await observePickup(provider, payment);
+  if (status === "succeeded") throw new Error("This basket has already been paid; it cannot be changed");
+  if (status === "processing") throw new Error("Payment is processing. Wait for confirmation before editing this basket.");
+  if (status === "requires_payment_method") {
+    const result = await cancelPayment({ provider, paymentId: payment.paymentId, pickup: payment, idempotencyKey: `cancel-${cartId}-${payment.paymentId}` });
+    if (result?.status !== "cancelled" && result?.status !== "canceled") throw new Error(UNRESOLVED_PICKUP);
   }
-  if (status?.status !== "canceled") await cancelPayment({ provider, paymentId: payment.paymentId, idempotencyKey: `cancel-${cartId}-${payment.paymentId}` });
   const cart = await context.prisma.cart.findUnique({ where: { id: cartId }, select: { metadata: true } });
+  const current = readPickupPayment(cart?.metadata);
+  if (!cart || !current || !sameAttempt(current, payment)) {
+    throw new Error(UNRESOLVED_PICKUP);
+  }
   const { pickupPayment: _removed, ...rest } = (cart?.metadata && typeof cart.metadata === "object" && !Array.isArray(cart.metadata) ? cart.metadata : {}) as Record<string, unknown>;
-  await context.prisma.cart.update({ where: { id: cartId }, data: { metadata: { ...rest, pickupRetired: payment.paymentId } as Prisma.InputJsonValue } });
+  const retired = await context.prisma.cart.updateMany({
+    where: { id: cartId, status: "open", metadata: { equals: cart.metadata as Prisma.InputJsonValue } },
+    data: { metadata: { ...rest, pickupRetired: payment.paymentId } as Prisma.InputJsonValue },
+  });
+  if (retired.count !== 1) throw new Error(UNRESOLVED_PICKUP);
 }
 
 /** Saves (or clears) the optional receipt email on the guest's own open basket. */
@@ -199,13 +348,12 @@ export async function setStorefrontReceiptEmail(_root: unknown, args: { input: {
   const { cartId, token } = args.input;
   if (!PROOF.test(token) || !CART_ID.test(cartId)) throw new Error("Basket unavailable");
   const email = normalizeReceiptEmail(args.input.email);
-  const userId = await currentCustomerId(context.prisma, context);
-  const cart = await context.prisma.cart.findUnique({ where: { id: cartId } });
-  if (!cart || cart.status !== "open") throw new Error("Basket unavailable");
-  assertProof(cart, token, userId);
-  const meta = cart.metadata && typeof cart.metadata === "object" && !Array.isArray(cart.metadata) ? { ...(cart.metadata as Record<string, unknown>) } : {};
-  if (email) meta.receiptEmail = email; else delete meta.receiptEmail;
-  await context.prisma.cart.update({ where: { id: cartId }, data: { metadata: meta as Prisma.InputJsonValue } });
+  await context.prisma.$transaction(async (db) => {
+    const { meta } = await lockedCheckout(db, context, cartId, token);
+    const next = { ...meta };
+    if (email) next.receiptEmail = email; else delete next.receiptEmail;
+    await db.cart.update({ where: { id: cartId }, data: { metadata: next as Prisma.InputJsonValue } });
+  });
   return { ok: true };
 }
 
@@ -244,11 +392,14 @@ export async function setStorefrontPickupTime(_root: unknown, args: { input: { c
 /** Called before any basket edit: an unpaid payment attempt is cancelled, a paid basket is frozen. */
 export async function releasePickupPaymentForEdit(context: Context, cartId: string, token: string) {
   const cart = await context.prisma.cart.findUnique({ where: { id: cartId } });
-  const payment = readPickupPayment(cart?.metadata);
-  if (!cart || !payment || cart.status !== "open") return;
-  assertProof(cart, token, await currentCustomerId(context.prisma, context));
+  if (!cart || cart.status !== "open") return;
+  assertBasketEditProof(cart, token, await currentCustomerId(context.prisma, context));
+  const meta = checkoutMetadata(cart.metadata);
+  if (!("pickupPayment" in meta)) return;
+  const payment = readPickupPayment(meta);
+  if (!payment) throw new Error(UNRESOLVED_PICKUP);
   const provider = await context.prisma.paymentProvider.findFirst({ where: { id: payment.providerId, businessId: cart.businessId ?? undefined } });
-  if (!provider) throw new Error("Basket unavailable");
+  if (!provider) throw new Error(UNRESOLVED_PICKUP);
   await retirePickupPayment(context, cartId, provider, payment);
 }
 
@@ -277,7 +428,10 @@ export async function postPickupSale(db: Prisma.TransactionClient, input: PostIn
   // Amount AND currency: recorded intent, provider result, and the cart's own total must all agree.
   assertPaymentMatches({ amountCents: pickup.amountCents, currencyCode: pickup.currencyCode }, { amountCents: input.amountCents, currencyCode: input.currencyCode });
   assertPaymentMatches({ amountCents: cart.totalCents, currencyCode: cart.currencyCode }, { amountCents: input.amountCents, currencyCode: input.currencyCode });
-  if (pickupRevision(cart.lines, cart.totalCents) !== pickup.revision) throw new Error("Basket changed after payment began");
+  if (pickupRevision(cart.lines, cart.totalCents) !== pickup.revision ||
+      (pickup.quoteRevision !== undefined && pickupQuoteRevision(cart.lines, cart) !== pickup.quoteRevision)) {
+    throw new Error("Basket changed after payment began");
+  }
 
   const postingAt = new Date();
   if (await db.storeDay.findFirst({ where: { businessId: cart.businessId, storeId: cart.storeId, status: "locked", periodStartedAt: { lte: postingAt }, periodEndedAt: { gt: postingAt } }, select: { id: true } })) {
@@ -393,7 +547,7 @@ export async function postPickupSale(db: Prisma.TransactionClient, input: PostIn
 }
 
 /** Confirms with the provider, then posts the order. Safe to call repeatedly. */
-export async function settleStorefrontPickup(_root: unknown, args: { input: { cartId: string; token: string } }, context: Context) {
+export async function settleStorefrontPickup(_root: unknown, args: { input: { cartId: string; token: string; paymentId: string; observeOnly?: boolean | null } }, context: Context) {
   const { cartId, token } = args.input;
   if (!PROOF.test(token) || !CART_ID.test(cartId)) throw new Error("Basket unavailable");
   const userId = await currentCustomerId(context.prisma, context);
@@ -401,6 +555,7 @@ export async function settleStorefrontPickup(_root: unknown, args: { input: { ca
   if (!cart) throw new Error("Basket unavailable");
   // Proof is checked against the stored digest, also for an already-converted order.
   assertProofAllowingConverted(cart, token, userId);
+  if (!args.input.paymentId || readPickupPayment(cart.metadata)?.paymentId !== args.input.paymentId) throw new Error(REVIEW);
   if (cart.status === "converted" && cart.saleId) {
     const sale = await context.prisma.sale.findUnique({ where: { id: cart.saleId }, select: { id: true, receiptNumber: true, pickupStatus: true } });
     if (sale) return { state: "paid", saleId: sale.id, receiptNumber: sale.receiptNumber, pickupStatus: sale.pickupStatus };
@@ -410,6 +565,11 @@ export async function settleStorefrontPickup(_root: unknown, args: { input: { ca
   const provider = await context.prisma.paymentProvider.findFirst({ where: { id: payment.providerId, businessId: cart.businessId ?? undefined, status: "active" } });
   if (!provider) throw new Error("Online pickup payment is not available");
 
+  if (args.input.observeOnly !== false) {
+    // A return-page status check cannot post a sale or send receipts either.
+    const { status } = await observePickup(provider, payment);
+    return { state: status === "canceled" || status === "requires_payment_method" ? "unpaid" : "processing", received: status === "succeeded" };
+  }
   const settled = await settlePaidPickup(context, cart, provider, payment);
   if (settled.state !== "paid") return settled;
   if (settled.created) {
@@ -421,21 +581,15 @@ export async function settleStorefrontPickup(_root: unknown, args: { input: { ca
 
 /**
  * Asks the provider whether the payment went through and, if it did, posts the order.
- * The return page and the reconcile below share it, so both post the same way (idempotent on the payment id).
+ * Post-confirmation and the reconcile below share it, so both post the same way (idempotent on the payment id).
  */
 async function settlePaidPickup(context: Context, cart: { id: string }, provider: any, payment: PickupPayment) {
-  let status: any = await getPaymentStatus({ provider, paymentId: payment.paymentId });
-  if (status?.status === "requires_capture") {
-    await capturePayment({ provider, paymentId: payment.paymentId, amount: payment.amountCents, idempotencyKey: `capture-${cart.id}-${payment.paymentId}` });
-    status = await getPaymentStatus({ provider, paymentId: payment.paymentId });
-  }
-  if (status?.status === "processing") return { state: "processing" as const };
-  if (status?.status !== "succeeded") return { state: "unpaid" as const, status: String(status?.status ?? "unknown") };
-  // A provider "succeeded" is only trusted with the exact amount and currency we asked it to collect.
-  assertPaymentMatches({ amountCents: payment.amountCents, currencyCode: payment.currencyCode }, { amountCents: status.amount, currencyCode: status.currencyCode });
+  const status = await observePickup(provider, payment);
+  if (status.status === "processing") return { state: "processing" as const };
+  if (status.status !== "succeeded") return { state: "unpaid" as const, status: status.status };
 
   const result = await context.prisma.$transaction(
-    (db) => postPickupSale(db, { cartId: cart.id, providerId: provider.id, paymentId: payment.paymentId, amountCents: status.amount, currencyCode: status.currencyCode, card: status.card }),
+    (db) => postPickupSale(db, { cartId: cart.id, providerId: provider.id, paymentId: payment.paymentId, amountCents: payment.amountCents, currencyCode: payment.currencyCode, card: status.card }),
     // Posting writes the sale, lines, tender, stock moves and audit in one go; allow for a remote database.
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 30_000 },
   );

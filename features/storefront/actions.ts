@@ -14,6 +14,21 @@ import { clearBasket, readBasket, writeBasket } from "./lib/basket-cookies";
 
 const value = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 const basketMutation = `mutation Basket($input: StorefrontBasketInput!) { updateStorefrontBasket(input: $input) }`;
+// Only fixed payment refusals may reach the stepper or redirect URL.
+function basketRefusal(error?: string) {
+  switch (error) {
+    case "This basket has already been paid; it cannot be changed":
+      return { code: "paid", message: "This basket has already been paid." };
+    case "Payment is processing. Wait for confirmation before editing this basket.":
+    case "A payment is in progress. Refresh the basket before editing.":
+      return { code: "processing", message: "Payment is processing. Wait for confirmation." };
+    case "Payment could not be verified. Contact the store before trying another payment.":
+      return { code: "unresolved", message: "Payment could not be verified. Contact the store before paying again." };
+    default:
+      return { code: "basket", message: "Basket not changed. Check your order before trying again." };
+  }
+}
+
 export async function changeBasket(form: FormData) {
   const jar = await cookies();
   const variantId = value(form, "variantId") || undefined;
@@ -24,13 +39,13 @@ export async function changeBasket(form: FormData) {
   let cartId = existingCartId ?? randomUUID();
   let token = stored.token ?? randomBytes(32).toString("hex");
   let result = await keystoneClient<{ updateStorefrontBasket: { id: string } | null }>(basketMutation, { input: { cartId, token, variantId, lineId, quantity, claim: true } });
-  if ((!result.success || !result.data.updateStorefrontBasket?.id) && existingCartId && variantId && !lineId) {
+  if (!result.success && result.error === "Basket unavailable" && existingCartId && variantId && !lineId) {
     // The stored basket expired or belongs to another session: start a fresh one, as E-commerce does.
     cartId = randomUUID();
     token = randomBytes(32).toString("hex");
     result = await keystoneClient<{ updateStorefrontBasket: { id: string } | null }>(basketMutation, { input: { cartId, token, variantId, quantity, claim: true } });
   }
-  if (!result.success || !result.data.updateStorefrontBasket?.id) redirect("/basket?error=basket");
+  if (!result.success || !result.data.updateStorefrontBasket?.id) redirect("/basket?error=" + basketRefusal(result.error).code);
   writeBasket(jar, cartId, token);
   revalidatePath("/basket");redirect("/basket");
 }
@@ -102,7 +117,7 @@ export async function setBasketQuantity(form: FormData): Promise<{ ok: boolean; 
   let token = proof ?? randomBytes(32).toString("hex");
   let result = await keystoneClient<{ updateStorefrontBasket: { id: string } | null }>(basketMutation, { input: { cartId, token, variantId: lineId ? undefined : variantId, lineId, quantity, claim: true } });
   const stockError = (r: typeof result) => !r.success && /Sold out|No more in stock/.test(String(r.error || ""));
-  if ((!result.success || !result.data.updateStorefrontBasket?.id) && !stockError(result) && existing && variantId && quantity > 0) {
+  if (!result.success && result.error === "Basket unavailable" && existing && variantId && quantity > 0) {
     // The stored basket expired or belongs to another session: start a fresh one.
     cartId = randomUUID();
     token = randomBytes(32).toString("hex");
@@ -110,7 +125,7 @@ export async function setBasketQuantity(form: FormData): Promise<{ ok: boolean; 
   }
   if (!result.success || !result.data.updateStorefrontBasket?.id) {
     const error = !result.success ? String(result.error || "") : "";
-    return { ok: false, message: stockError(result) ? (error.includes("Sold out") ? "Sold out" : "No more in stock") : undefined };
+    return { ok: false, message: stockError(result) ? (error.includes("Sold out") ? "Sold out" : "No more in stock") : basketRefusal(error).message };
   }
   writeBasket(jar, cartId, token);
   revalidatePath("/", "layout");
@@ -132,44 +147,51 @@ export async function reorderLast() {
   redirect("/basket");
 }
 
-type PickupPayment = { clientSecret: string; publishableKey: string; paymentId: string; amountCents: number; currencyCode: string };
+export type PickupQuote = { cartId: string; amountCents: number; currencyCode: string; revision: string };
+export type Started = PickupQuote & { clientSecret: string; publishableKey: string; paymentId: string };
+const reviewAgain = "Your cart or prices may have changed. Review checkout again. If you already tried to pay, check with the store first.";
 async function basketProof() {
   const jar = await cookies();
   const { cartId, token } = readBasket(jar);
   return cartId && token ? { cartId, token } : null;
 }
-/** Starts the Stripe payment for the shopper's basket; the amount is computed on the server. */
-export async function startPickupPayment(): Promise<{ ok: true; payment: PickupPayment } | { ok: false; message: string }> {
+async function reviewedBasket({ cartId, amountCents, currencyCode, revision }: PickupQuote) {
   const proof = await basketProof();
-  if (!proof) return { ok: false, message: "Your cart is empty" };
-  const result = await keystoneClient<{ startStorefrontPickupPayment: PickupPayment }>(`mutation Start($input: StorefrontPickupInput!) { startStorefrontPickupPayment(input: $input) }`, { input: proof });
-  if (!result.success) return { ok: false, message: result.error || "Payment could not be started" };
-  return { ok: true, payment: result.data.startStorefrontPickupPayment };
+  if (!proof || proof.cartId !== cartId) return null;
+  return { ...proof, amountCents, currencyCode, revision };
 }
-/** Saves the optional "Email for receipt" on the shopper's basket. It creates and links no account. */
-export async function saveReceiptEmail(email: string): Promise<{ ok: true } | { ok: false; message: string }> {
-  const proof = await basketProof();
-  if (!proof) return { ok: false, message: "Your cart is empty" };
-  const result = await keystoneClient<{ setStorefrontReceiptEmail: { ok: boolean } }>(`mutation Receipt($input: StorefrontReceiptEmailInput!) { setStorefrontReceiptEmail(input: $input) }`, { input: { ...proof, email } });
-  if (!result.success) return { ok: false, message: result.error || "Enter a valid email address" };
-  return { ok: true };
+
+export async function startPickupPayment(quote: PickupQuote): Promise<{ ok: true; payment: Started } | { ok: false; message: string }> {
+  const input = await reviewedBasket(quote);
+  if (!input) return { ok: false, message: reviewAgain };
+  const result = await keystoneClient<{ startStorefrontPickupPayment: Started | { reviewRequired: true } }>(
+    "mutation Start($input: PickupQuoteInput!) { startStorefrontPickupPayment(input: $input) }", { input });
+  if (!result.success) return { ok: false, message: result.error || reviewAgain };
+  const payment = result.data.startStorefrontPickupPayment;
+  if (!payment || "reviewRequired" in payment || payment.cartId !== input.cartId || payment.revision !== input.revision ||
+      payment.amountCents !== input.amountCents || payment.currencyCode !== input.currencyCode) return { ok: false, message: reviewAgain };
+  return { ok: true, payment };
 }
-/** Saves the pickup time chosen at checkout ("" = as soon as possible). The server checks it against the store's hours. */
-export async function savePickupTime(scheduledFor: string): Promise<{ ok: true } | { ok: false; message: string }> {
-  const proof = await basketProof();
-  if (!proof) return { ok: false, message: "Your cart is empty" };
-  const result = await keystoneClient<{ setStorefrontPickupTime: { ok: boolean } }>(`mutation PickupTime($input: StorefrontPickupTimeInput!) { setStorefrontPickupTime(input: $input) }`, { input: { ...proof, scheduledFor: scheduledFor || null } });
-  if (!result.success) return { ok: false, message: result.error || "Choose a pickup time" };
-  return { ok: true };
+
+export async function validatePickupQuote(quote: PickupQuote & { paymentId: string }, email: string, scheduledFor: string) {
+  const input = await reviewedBasket(quote);
+  if (!input) return { ok: false as const, message: reviewAgain };
+  const result = await keystoneClient<{ validateStorefrontPickupQuote: { ok: boolean; expiresAt: number } }>(
+    "mutation Check($input: PickupConfirmationInput!) { validateStorefrontPickupQuote(input: $input) }",
+    { input: { ...input, paymentId: quote.paymentId, email, scheduledFor: scheduledFor || null } });
+  if (!result.success) return { ok: false as const, message: result.error || reviewAgain };
+  const checked = result.data.validateStorefrontPickupQuote;
+  if (checked?.ok !== true || !Number.isSafeInteger(checked.expiresAt) || checked.expiresAt <= Date.now()) return { ok: false as const, message: reviewAgain };
+  return { ok: true as const, expiresAt: checked.expiresAt };
 }
-/** Confirms the payment with the provider and posts the order. Safe to call again. */
-export async function settlePickup(): Promise<{ state: "paid" | "processing" | "unpaid" | "error"; message?: string }> {
+
+export async function settlePickup(cartId: string, paymentId: string, observeOnly = true): Promise<{ state: "paid" | "processing" | "unpaid" | "error"; message?: string; received?: boolean }> {
   const proof = await basketProof();
-  if (!proof) return { state: "error", message: "Your cart is empty" };
-  const result = await keystoneClient<{ settleStorefrontPickup: { state: "paid" | "processing" | "unpaid" } }>(`mutation Settle($input: StorefrontPickupInput!) { settleStorefrontPickup(input: $input) }`, { input: proof });
+  if (!proof || proof.cartId !== cartId || !paymentId) return { state: "error", message: reviewAgain };
+  const result = await keystoneClient<{ settleStorefrontPickup: { state: "paid" | "processing" | "unpaid"; received?: boolean } }>("mutation Settle($input: StorefrontPickupInput!) { settleStorefrontPickup(input: $input) }", { input: { ...proof, paymentId, observeOnly } });
   if (!result.success) return { state: "error", message: result.error || "Payment could not be confirmed" };
-  if (result.data.settleStorefrontPickup.state === "paid") revalidatePath("/account");
-  return { state: result.data.settleStorefrontPickup.state };
+  if (!observeOnly && result.data.settleStorefrontPickup.state === "paid") revalidatePath("/account");
+  return { state: result.data.settleStorefrontPickup.state, received: result.data.settleStorefrontPickup.received === true };
 }
 export async function removeBasketLine(form: FormData) {
   const lineId = value(form, "lineId");
@@ -178,7 +200,7 @@ export async function removeBasketLine(form: FormData) {
   if (!proof || !lineId) redirect("/basket?error=basket");
   const result = await keystoneClient(basketMutation, { input: { ...proof, lineId, quantity } });
   revalidatePath("/basket");
-  redirect(result.success ? "/basket" : "/basket?error=basket");
+  redirect(result.success ? "/basket" : "/basket?error=" + basketRefusal(result.error).code);
 }
 /** A finished order starts a fresh basket next time. */
 export async function startNewBasket() {

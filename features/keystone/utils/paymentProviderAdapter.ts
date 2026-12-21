@@ -41,6 +41,7 @@ export async function executeAdapterFunction({ provider, functionName, args }: {
   if (!ADAPTER_OPERATIONS.has(functionName)) throw new Error("Unknown payment adapter operation");
   const functionPath = provider?.[functionName];
   if (typeof functionPath !== "string") throw new Error("Payment adapter is not configured");
+  if (functionPath === "manual") throw new Error("Manual payment processing is not supported. Reconcile the original payment before retrying.");
   const payload = paymentAdapterPayload(provider, args);
   if (/^https:\/\//i.test(functionPath)) {
     const endpoint = functionPath;
@@ -109,8 +110,10 @@ export async function handleWebhook({ provider, event, headers, rawBody }: { pro
   });
 }
 
-export async function cancelPayment({ provider, paymentId, idempotencyKey }: { provider: any; paymentId: string; idempotencyKey?: string }) {
+export async function cancelPayment({ provider, paymentId, idempotencyKey, pickup }: { provider: any; paymentId: string; idempotencyKey?: string; pickup?: { amountCents: number; currencyCode: string } }) {
   const selector = provider.getPaymentStatusFunction;
-  if (!["stripe", "paypal", "manual"].includes(selector)) throw new Error("External payment adapter cancellation contract is not configured");
-  return executeAdapterFunction({ provider: { ...provider, cancelPaymentFunction: selector }, functionName: "cancelPaymentFunction", args: { paymentId, idempotencyKey } });
+  if (!["stripe", "paypal"].includes(selector)) throw new Error("External payment adapter cancellation contract is not configured");
+  if (pickup && selector !== "stripe") throw new Error("Pickup requires Stripe");
+  const args = pickup ? { paymentId, idempotencyKey, amount: pickup.amountCents, currency: pickup.currencyCode } : { paymentId, idempotencyKey };
+  return executeAdapterFunction({ provider: { ...provider, cancelPaymentFunction: selector }, functionName: "cancelPaymentFunction", args });
 }

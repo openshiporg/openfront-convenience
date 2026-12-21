@@ -1068,7 +1068,7 @@ export async function conveniencePlatformProjection(
       canAccessStore(session, businessId, storeId ?? "", "canReadPayments") &&
       canAccessStore(session, businessId, storeId ?? "", "canReadIntegrations")
         ? context.prisma.paymentProvider.findMany({
-            where: { businessId, status: "active" },
+            where: { businessId, status: "active", adapterKey: { not: "manual" } },
             select: { id: true, name: true, code: true },
             orderBy: { name: "asc" },
             take: 50,
@@ -1517,7 +1517,7 @@ export async function conveniencePlatformProjection(
         take: 50,
       }),
       context.prisma.paymentProvider.findMany({
-        where: { businessId, status: "active" },
+        where: { businessId, status: "active", adapterKey: { not: "manual" } },
         select: { id: true, name: true, adapterKey: true },
         orderBy: { name: "asc" },
         take: 50,
@@ -2986,8 +2986,11 @@ export async function conveniencePlatformProjection(
           take: limit,
         }),
       ]);
+    controls.unsupportedPaymentProviders = providers
+      .filter((entry) => entry.adapterKey === "manual" && entry.status !== "disabled")
+      .map((entry) => ({ id: entry.id, label: entry.name, detail: entry.code }));
     controls.paymentProviders = providers
-      .filter((entry) => entry.status === "active")
+      .filter((entry) => entry.status === "active" && entry.adapterKey !== "manual")
       .map((entry) => ({
         id: entry.id,
         label: entry.name,
@@ -3003,7 +3006,7 @@ export async function conveniencePlatformProjection(
     metrics = [
       metric(
         "Active providers",
-        providers.filter((entry) => entry.status === "active").length,
+        controls.paymentProviders.length,
         "Registered adapter boundaries",
       ),
       metric("Non-cash tenders", tenders.length, `Latest ${limit}`),

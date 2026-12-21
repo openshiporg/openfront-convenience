@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Clock } from "lucide-react";
 
 import type { PickupGroup } from "../lib/pickup-slots";
+import type { PickupQuote } from "../actions";
 import { PickupPayment } from "./PickupPayment";
 
 export type PickupTimes = { openNow: boolean; leadMinutes: number; timeZoneName: string; groups: PickupGroup[] };
@@ -14,8 +14,8 @@ export type PickupTimes = { openNow: boolean; leadMinutes: number; timeZoneName:
  * possible" or a later time; while it is closed the next open times are offered and the first is
  * already chosen, so an order can always be placed. The time is saved just before the card is charged.
  */
-export function CheckoutPickup({ total, defaultEmail, place, times, saved }: { total: string; defaultEmail: string; place: string; times: PickupTimes; saved: string | null }) {
-  const router = useRouter();
+export function CheckoutPickup({ quote, total, defaultEmail, place, times, saved }: { quote: PickupQuote; total: string; defaultEmail: string; place: string; times: PickupTimes; saved: string | null }) {
+  const [paying, setPaying] = useState(false);
   const all = times.groups.flatMap((group) => group.slots);
   const first = all[0]?.value ?? "";
   const canSchedule = all.length > 0;
@@ -30,7 +30,7 @@ export function CheckoutPickup({ total, defaultEmail, place, times, saved }: { t
 
   return (
     <>
-      <section className="sf-card sf-pay sf-when" aria-labelledby="sf-when-title">
+      <section inert={paying} className="sf-card sf-pay sf-when" aria-labelledby="sf-when-title">
         <h2 id="sf-when-title" className="sf-section__title">
           Pickup time
         </h2>
@@ -106,7 +106,7 @@ export function CheckoutPickup({ total, defaultEmail, place, times, saved }: { t
         <h2 id="sf-pay-title" className="sf-section__title">
           Payment
         </h2>
-        <PickupPayment total={total} defaultEmail={defaultEmail} scheduledFor={scheduling ? value : ""} onTimeRejected={() => router.refresh()} />
+        <PickupPayment onSubmitting={() => setPaying(true)} quote={quote} total={total} defaultEmail={defaultEmail} scheduledFor={scheduling ? value : ""} />
       </section>
     </>
   );

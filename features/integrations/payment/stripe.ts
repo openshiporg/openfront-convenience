@@ -123,9 +123,24 @@ export async function handleWebhookFunction({ event, headers, rawBody }: { event
   }
 }
 
-export async function cancelPaymentFunction({ paymentId, idempotencyKey }: { paymentId: string; idempotencyKey?: string }) {
+export async function cancelPaymentFunction({ paymentId, idempotencyKey, amount, currency }: {
+  paymentId: string; idempotencyKey?: string; amount?: number; currency?: string;
+}) {
   const stripe = getStripeClient();
   const current = await stripe.paymentIntents.retrieve(paymentId);
+  if (amount !== undefined || currency !== undefined) {
+    // Pickup only: the initial observation may already be stale. Never void an authorization.
+    const matches = (intent: Stripe.PaymentIntent) => typeof amount === "number" && Number.isSafeInteger(amount) && amount > 0 &&
+      typeof currency === "string" && /^[A-Z]{3}$/.test(currency) && intent.id === paymentId &&
+      intent.amount === amount && intent.currency === currency.toLowerCase() &&
+      intent.amount_received === 0 && intent.amount_capturable === 0;
+    if (!matches(current)) throw new Error("Pickup cancellation could not be verified");
+    if (current.status === "canceled") return { status: "cancelled" };
+    if (current.status !== "requires_payment_method") throw new Error("Pickup payment is unresolved");
+    const reply = await stripe.paymentIntents.cancel(paymentId, {}, idempotencyKey ? { idempotencyKey } : undefined);
+    if (reply.status !== "canceled" || !matches(reply)) throw new Error("Pickup cancellation could not be verified");
+    return { status: "cancelled" };
+  }
   if (current.status === "canceled") return { status: "cancelled" };
   if (current.status === "succeeded") return { status: "succeeded" };
   const cancelled = await stripe.paymentIntents.cancel(paymentId, {}, idempotencyKey ? { idempotencyKey } : undefined);

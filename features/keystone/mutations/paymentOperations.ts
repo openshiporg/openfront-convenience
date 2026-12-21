@@ -16,7 +16,7 @@ import {
 import { getPaymentProviderAdapter } from "../utils/paymentProviderAdapter";
 import { isPaymentProviderConfigured } from "../utils/paymentProviderConfig";
 
-const SHARED_PROVIDER_KEYS = ["stripe", "paypal", "manual"];
+const SHARED_PROVIDER_KEYS = ["stripe", "paypal"];
 import type { OperationResult } from "./cashOperations";
 import { runIdempotentOperation } from "./operationRunner";
 
@@ -76,6 +76,13 @@ export async function configurePaymentProvider(
       const existing = await transaction.paymentProvider.findUnique({
         where: { lookupKey },
       });
+      // Open pickups and historical refunds resolve this row by ID. Never redirect them to a different adapter.
+      // A legacy manual row may be a Stripe pickup provider overwritten in place.
+      // Restore the original ID for reconciliation, never convert it into a terminal.
+      const restoringPickup = existing?.adapterKey === "manual" && adapter.key === "stripe";
+      if (existing && existing.adapterKey !== adapter.key && !restoringPickup) {
+        throw new Error("This provider code belongs to another adapter. Use a new code and reconcile outstanding payments first.");
+      }
       const data = {
         name,
         code,

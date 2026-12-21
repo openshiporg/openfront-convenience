@@ -36,6 +36,21 @@ export function pickupRevision(lines: PickupPolicyLine[], totalCents: number): s
     lines: [...lines].sort((a, b) => a.id.localeCompare(b.id)).map(line => [line.id, line.variantId, line.quantity.toString(), line.totalCents]),
   });
 }
+// Separate from the historical payment, posting and idempotency revision.
+export function pickupQuoteRevision(
+  lines: (PickupPolicyLine & { titleSnapshot: string; variantTitleSnapshot: string; unitPriceCents: number; subtotalCents: number; taxCents: number })[],
+  totals: { subtotalCents: number; taxCents: number; totalCents: number },
+) {
+  return fingerprintInput({
+    version: "pickup-quote-v2",
+    paymentRevision: pickupRevision(lines, totals.totalCents),
+    subtotalCents: totals.subtotalCents,
+    taxCents: totals.taxCents,
+    lines: [...lines].sort((a, b) => a.id.localeCompare(b.id)).map(line => [
+      line.id, line.titleSnapshot, line.variantTitleSnapshot, line.unitPriceCents, line.subtotalCents, line.taxCents,
+    ]),
+  });
+}
 
 /** Money is integer minor units; both amount and currency must match exactly. */
 export function assertPaymentMatches(expected: { amountCents: number; currencyCode: string }, actual: { amountCents: unknown; currencyCode: unknown }): void {

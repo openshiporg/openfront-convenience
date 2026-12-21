@@ -138,7 +138,7 @@ import {
   transitionInventoryTransfer,
 } from "./transferOperations";
 import redirectToInit from "./redirectToInit";
-import { markSalePickedUp, startStorefrontPickupPayment, settleStorefrontPickup, setStorefrontPickupTime, setStorefrontReceiptEmail, storefrontPickupOrder } from "./pickupOperations";
+import { markSalePickedUp, validateStorefrontPickupQuote, startStorefrontPickupPayment, settleStorefrontPickup, setStorefrontPickupTime, setStorefrontReceiptEmail, storefrontPickupOrder } from "./pickupOperations";
 import { storefrontCatalog, storefrontBasket, updateStorefrontBasket, storefrontHistory, storefrontRewards } from "./storefrontOperations";
 
 const graphql = String.raw;
@@ -1578,6 +1578,25 @@ export function extendGraphqlSchema(baseSchema: GraphQLSchema) {
       input StorefrontPickupInput {
         cartId: ID!
         token: String!
+        paymentId: String!
+        observeOnly: Boolean
+      }
+      input PickupQuoteInput {
+        cartId: ID!
+        token: String!
+        amountCents: Int!
+        currencyCode: String!
+        revision: String!
+      }
+      input PickupConfirmationInput {
+        cartId: ID!
+        token: String!
+        amountCents: Int!
+        currencyCode: String!
+        revision: String!
+        paymentId: String!
+        email: String
+        scheduledFor: String
       }
       input StorefrontReceiptEmailInput {
         cartId: ID!
@@ -1599,7 +1618,8 @@ export function extendGraphqlSchema(baseSchema: GraphQLSchema) {
       }
       type Mutation {
         updateStorefrontBasket(input: StorefrontBasketInput!): JSON!
-        startStorefrontPickupPayment(input: StorefrontPickupInput!): JSON!
+        startStorefrontPickupPayment(input: PickupQuoteInput!): JSON!
+        validateStorefrontPickupQuote(input: PickupConfirmationInput!): JSON!
         settleStorefrontPickup(input: StorefrontPickupInput!): JSON!
         setStorefrontReceiptEmail(input: StorefrontReceiptEmailInput!): JSON!
         setStorefrontPickupTime(input: StorefrontPickupTimeInput!): JSON!
@@ -1841,6 +1861,7 @@ export function extendGraphqlSchema(baseSchema: GraphQLSchema) {
         closeRegisterSession,
         updateStorefrontBasket,
         startStorefrontPickupPayment,
+        validateStorefrontPickupQuote,
         settleStorefrontPickup,
         setStorefrontReceiptEmail,
         setStorefrontPickupTime,

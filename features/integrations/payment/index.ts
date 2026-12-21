@@ -10,7 +10,6 @@ import type { PaymentProviderAdapter } from "./types";
 export const paymentProviderAdapters = {
   stripe: () => import("./stripe"),
   paypal: () => import("./paypal"),
-  manual: () => import("./manual"),
 };
 
 const adapters = new Map<string, PaymentProviderAdapter>([
@@ -22,6 +21,7 @@ const adapters = new Map<string, PaymentProviderAdapter>([
 export const paymentAdapterKeys = Array.from(adapters.keys()).sort();
 
 export function getPaymentProviderAdapter(key: string): PaymentProviderAdapter {
+  if (key.trim() === "manual") throw new Error("Manual pay at pickup is not supported. Use a card terminal for counter sales or Stripe for online pickup.");
   const adapter = adapters.get(key.trim());
   if (!adapter) throw new Error("Payment provider adapter is not registered");
   return adapter;

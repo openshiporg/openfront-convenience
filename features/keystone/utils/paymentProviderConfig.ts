@@ -11,7 +11,7 @@ const stripePublishableKey = () => process.env.NEXT_PUBLIC_STRIPE_KEY || process
 export function isPaymentProviderConfigured(selector: string): boolean {
   if (selector === "stripe") return Boolean(stripePublishableKey() && process.env.STRIPE_SECRET_KEY);
   if (selector === "paypal") return Boolean(process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET);
-  return selector === "manual";
+  return false;
 }
 
 export function getPublicPaymentProviderConfig(selector: string): PublicPaymentProviderConfig | null {

@@ -3,6 +3,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import type { Context } from ".keystone/types";
 import type { Session } from "../access";
+import { pickupQuoteRevision } from "../lib/pickupPolicy";
 import { calculateLineAmounts } from "../lib/money";
 import { findEffectivePriceEntry, findEffectiveTaxRate } from "../lib/retailPricing";
 import { isPaymentProviderConfigured } from "../utils/paymentProviderConfig";
@@ -72,7 +73,13 @@ export async function storefrontCatalog(_root: unknown, args: { search?: string 
   ]);
   const now = new Date();
   const images = await mainImages(context, products.map((product) => product.id));
-  const onlinePickup = Boolean(await context.prisma.paymentProvider.findFirst({ where: { businessId: business.id, status: "active", createPaymentFunction: "stripe" }, select: { id: true } })) && isPaymentProviderConfigured("stripe");
+  const pickupProviders = await context.prisma.paymentProvider.findMany({
+    where: { businessId: business.id, status: "active", createPaymentFunction: "stripe" },
+    select: { adapterKey: true, capturePaymentFunction: true, getPaymentStatusFunction: true }, take: 2,
+  });
+  const onlinePickup = pickupProviders.length === 1 && pickupProviders[0].adapterKey === "stripe" &&
+    pickupProviders[0].capturePaymentFunction === "stripe" && pickupProviders[0].getPaymentStatusFunction === "stripe" &&
+    isPaymentProviderConfigured("stripe");
   return { currency: store.currencyCode, onlinePickup, page, pageSize: CATALOG_PAGE_SIZE, total, categories: categories.map(entry => entry.name), products: await Promise.all(products.map(async product => ({ id: product.id, title: product.title, image: images.get(product.id) ?? null, description: plainDocumentText(product.description, 2000), category: product.categories[0]?.name ?? "Shop", variants: await Promise.all(product.variants.map(async variant => {
     const price = store.defaultPriceBookId ? await findEffectivePriceEntry(context.prisma, { businessId: business.id, priceBookId: store.defaultPriceBookId, variantId: variant.id, quantity: "1.0000", at: now }) : null;
     // Availability only, never quantities: "in_stock", "sold_out" (tracked, none on hand, cannot be
@@ -94,15 +101,34 @@ export async function currentCustomerId(db: Prisma.TransactionClient, context: C
 }
 
 export const digest = (token: string) => createHash("sha256").update(token).digest("hex");
-export function assertProof(cart: { source: string; customerId: string | null; guestTokenDigest: string; expiresAt: Date | null }, token: string, userId?: string) {
-  if (cart.source !== "storefront" || !cart.expiresAt || cart.expiresAt <= new Date()) throw new Error("Basket unavailable");
+type BasketProof = { source: string; customerId: string | null; guestTokenDigest: string; expiresAt: Date | null };
+
+export function assertProof(cart: BasketProof, token: string, userId?: string) {
+  if (!cart.expiresAt || cart.expiresAt <= new Date()) throw new Error("Basket unavailable");
+  assertBasketOwner(cart, token, userId);
+}
+
+function assertBasketOwner(cart: BasketProof, token: string, userId?: string) {
+  if (cart.source !== "storefront") throw new Error("Basket unavailable");
   if (cart.customerId) { if (cart.customerId !== userId) throw new Error("Basket unavailable"); return; }
   const expected = Buffer.from(cart.guestTokenDigest, "hex");
   const actual = Buffer.from(digest(token), "hex");
   if (!/^[a-f0-9]{64}$/.test(token) || expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw new Error("Basket unavailable");
 }
-const basketSelection = { id: true, status: true, scheduledFor: true, currencyCode: true, subtotalCents: true, taxCents: true, totalCents: true, lines: { select: { id: true, titleSnapshot: true, variantTitleSnapshot: true, quantity: true, unitPriceCents: true, subtotalCents: true, totalCents: true }, orderBy: { createdAt: "asc" as const }, take: 50 } };
-function basketDto(cart: NonNullable<Awaited<ReturnType<typeof readBasket>>>) { return { ...cart, scheduledFor: cart.scheduledFor?.toISOString() ?? null, lines: cart.lines.map(line => ({ ...line, quantity: line.quantity.toString() })) }; }
+// A generic unavailable error lets the storefront automatically replace the
+// basket. Never emit that signal for the owner's unresolved expired attempt.
+export function assertBasketEditProof(cart: BasketProof & { status: string; metadata: unknown }, token: string, userId?: string) {
+  assertBasketOwner(cart, token, userId);
+  if (!cart.expiresAt || cart.expiresAt <= new Date() || cart.status !== "open") {
+    if (cart.status !== "converted" && cart.metadata && typeof cart.metadata === "object" && "pickupPayment" in cart.metadata) {
+      throw new Error("Payment could not be verified. Contact the store before trying another payment.");
+    }
+    throw new Error("Basket unavailable");
+  }
+}
+
+const basketSelection = { id: true, status: true, scheduledFor: true, currencyCode: true, subtotalCents: true, taxCents: true, totalCents: true, lines: { select: { id: true, variantId: true, titleSnapshot: true, variantTitleSnapshot: true, quantity: true, unitPriceCents: true, taxCents: true, subtotalCents: true, totalCents: true }, orderBy: { createdAt: "asc" as const }, take: 50 } };
+function basketDto(cart: NonNullable<Awaited<ReturnType<typeof readBasket>>>) { return { ...cart, revision: pickupQuoteRevision(cart.lines, cart), scheduledFor: cart.scheduledFor?.toISOString() ?? null, lines: cart.lines.map(line => ({ ...line, quantity: line.quantity.toString() })) }; }
 async function readBasket(db: Prisma.TransactionClient, id: string) { return db.cart.findUnique({ where: { id }, select: basketSelection }); }
 
 export async function storefrontBasket(_root: unknown, args: { cartId: string; token: string }, context: Context) {
@@ -126,8 +152,9 @@ export async function updateStorefrontBasket(_root: unknown, args: { input: { ca
     const { business, store } = await publishedStore(db);
     let cart = await db.cart.findUnique({ where: { id: input.cartId } });
     if (cart) {
-      assertProof(cart, input.token, userId);
+      assertBasketEditProof(cart, input.token, userId);
       if (cart.businessId !== business.id || cart.storeId !== store.id || cart.status !== "open") throw new Error("Basket unavailable");
+      if (cart.metadata && typeof cart.metadata === "object" && "pickupPayment" in cart.metadata) throw new Error("A payment is in progress. Refresh the basket before editing.");
     } else {
       if (!input.variantId || input.quantity === 0) throw new Error("Basket unavailable");
       cart = await db.cart.create({ data: { id: input.cartId, businessId: business.id, storeId: store.id, cartNumber: `WEB-${randomUUID()}`, source: "storefront", currencyCode: store.currencyCode, priceBookId: store.defaultPriceBookId, customerId: userId, guestTokenDigest: digest(input.token), expiresAt: new Date(Date.now() + 86400000) } });
@@ -164,10 +191,9 @@ export async function updateStorefrontBasket(_root: unknown, args: { input: { ca
       const data = { businessId: business.id, storeId: store.id, cartId: cart.id, variantId: variant.id, titleSnapshot: variant.product.title, variantTitleSnapshot: variant.title, skuSnapshot: variant.sku, quantity, unitOfMeasure: variant.unitOfMeasure, unitPriceCents, subtotalCents: amounts.subtotalCents, discountCents: amounts.discountCents, taxCents: amounts.taxCents, totalCents: amounts.totalCents, taxRate: tax?.rate ?? 0, taxInclusive: tax?.inclusive ?? false, priceBookEntryId: price?.id ?? null, priceSource: price ? "price_book" as const : "variant_default" as const };
       if (input.lineId) await db.cartLine.update({ where: { id: input.lineId }, data }); else await db.cartLine.create({ data });
     }
-    // Web baskets nobody can reach any more (the cookie died with expiresAt) are marked
-    // abandoned here, on a request that already touches baskets. A day of grace covers a
-    // payment still confirming. Nothing is deleted; open -> abandoned is the cart's own status.
-    await db.cart.updateMany({ where: { storeId: store.id, source: "storefront", status: "open", saleId: null, id: { not: cart.id }, expiresAt: { lt: new Date(Date.now() - ABANDON_AFTER_EXPIRY_MS) } }, data: { status: "abandoned" } });
+    // Only abandon empty-metadata baskets. Keep even receipt-only or retired
+    // metadata for separate retention review rather than risk losing payment evidence.
+    await db.cart.updateMany({ where: { storeId: store.id, source: "storefront", status: "open", saleId: null, id: { not: cart.id }, expiresAt: { lt: new Date(Date.now() - ABANDON_AFTER_EXPIRY_MS) }, metadata: { equals: {} } }, data: { status: "abandoned" } });
     const sums = await db.cartLine.aggregate({ where: { cartId: cart.id }, _sum: { subtotalCents: true, taxCents: true, totalCents: true } });
     // Each basket change keeps the basket alive for another day, matching the cookie.
     await db.cart.update({ where: { id: cart.id }, data: { subtotalCents: sums._sum.subtotalCents ?? 0, taxCents: sums._sum.taxCents ?? 0, totalCents: sums._sum.totalCents ?? 0, expiresAt: new Date(Date.now() + 86400000) } });
