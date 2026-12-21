@@ -77,6 +77,7 @@ export function ProductRow({
   onlinePickup,
   madeInStore = false,
   eager = false,
+  shopQuery,
 }: {
   product: Product;
   currency: string;
@@ -84,10 +85,11 @@ export function ProductRow({
   onlinePickup: boolean;
   madeInStore?: boolean;
   eager?: boolean;
+  shopQuery?: string;
 }) {
   const price = priceOf(product.variants);
   const size = sizeLabel(product);
-  const href = `/shop/${product.id}`;
+  const href = `/shop/${product.id}${shopQuery ? `?${shopQuery}` : ""}`;
   const priced = product.variants.filter((variant) => variant.priceCents > 0);
   const single = priced.length === 1 ? priced[0] : null;
   const line = single ? lineFor(lines, product, single) : null;

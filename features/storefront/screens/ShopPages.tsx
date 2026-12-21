@@ -129,6 +129,7 @@ export async function ShopPage({ searchParams }: { searchParams: Promise<ShopSea
   };
   // A bookmarked page can disappear when the matching catalog shrinks.
   if (data && page > pages) redirect(href({ page: pages, from }));
+  const shopQuery = href({ page }).split("?")[1];
   const madeInStore = new Set(projection.categories.flatMap((entry) => entry.products.filter((product) => product.preparedFood).map((product) => product.id)));
   const reorderData = lastOrder ? await firstPage() : null;
   return (
@@ -166,6 +167,7 @@ export async function ShopPage({ searchParams }: { searchParams: Promise<ShopSea
                   onlinePickup={onlinePickup}
                   madeInStore={madeInStore.has(product.id)}
                   eager={index < 4}
+                  shopQuery={shopQuery}
                 />
               ))}
             </ul>
@@ -207,12 +209,20 @@ export async function ShopPage({ searchParams }: { searchParams: Promise<ShopSea
 
 const stockLabel = { in_stock: { tone: "ok", label: "In stock" }, ask: { tone: "muted", label: "Ask in store for stock" }, sold_out: { tone: "muted", label: "Sold out" } } as const;
 
-export async function ProductPage({ params }: { params: Promise<{ productId: string }> }) {
+export async function ProductPage({ params, searchParams }: { params: Promise<{ productId: string }>; searchParams?: Promise<ShopSearch> }) {
   const { productId } = await params;
   const [data, projection, current] = await Promise.all([catalog({ productId }), getPublicStorefrontProjection(), openBasket()]);
   const product = data?.products[0];
   if (!product || !data) notFound();
   const onlinePickup = Boolean(data.onlinePickup);
+  const origin = await searchParams;
+  const back = new URLSearchParams();
+  const query = firstValue(origin?.q).trim().slice(0, 100);
+  const category = firstValue(origin?.category).trim().slice(0, 100);
+  const page = firstValue(origin?.page);
+  if (query) back.set("q", query);
+  if (category) back.set("category", category);
+  if (/^[0-9]+$/.test(page) && Number(page) > 1 && Number(page) <= maxCatalogPage) back.set("page", page);
   const single = product.variants.length === 1;
   const madeInStore = projection.categories.some((category) => category.products.some((entry) => entry.id === product.id && entry.preparedFood));
   const related = await catalog({ category: product.category });
@@ -222,9 +232,9 @@ export async function ProductPage({ params }: { params: Promise<{ productId: str
       <div className="sf-layout sf-layout--panel">
         <CategoryRail categories={data.categories} active={product.category} title="Categories" />
         <section className="sf-list" aria-labelledby="sf-product-title">
-          <Link href={categoryHref(product.category)} className="sf-back">
+          <Link href={back.size ? `/shop?${back}` : categoryHref(product.category)} className="sf-back">
             <ArrowLeft aria-hidden="true" className="sf-icon" />
-            {product.category}
+            {query ? "Search results" : back.size && category !== product.category ? "Shop" : product.category}
           </Link>
           <article className="sf-product">
             <ProductPhoto product={product} className="sf-product__photo" eager />
