@@ -29,6 +29,7 @@ import {
   assertStorePermission,
   businessIdsForPermission,
   canAccessStore,
+  employeeForBusiness,
   hasUnrestrictedStoreAccess,
   isHumanPlatformAdmin,
   storeIdsForPermission,
@@ -953,10 +954,13 @@ export async function conveniencePlatformProjection(
       !voidReceiptLockedDay
         ? voidReceiptSaleCandidate
         : null;
+    // Open till is actor-bound; manager shift controls remain store-wide.
+    const opener = storeId ? employeeForBusiness(session, businessId, "canManageCash", storeId) : null;
     const [
       registers,
       sessions,
       shifts,
+      openerShifts,
       openSessionCount,
       openShiftCount,
       carts,
@@ -990,6 +994,13 @@ export async function conveniencePlatformProjection(
         orderBy: { startsAt: "desc" },
         take: 50,
       }),
+      // Scope before limiting: recent completed shifts must not hide the cashier's open shift.
+      opener ? context.prisma.shift.findMany({
+        where: { ...scope, employeeId: opener.id, status: { in: ["clocked_in", "on_break"] } },
+        select: { id: true, shiftNumber: true, status: true },
+        orderBy: { startsAt: "desc" },
+        take: 50,
+      }) : [],
       context.prisma.registerSession.count({
         where: { ...scope, status: { in: ["open", "closing", "suspended"] } },
       }),
@@ -1262,6 +1273,15 @@ export async function conveniencePlatformProjection(
         label: entry.register?.name ?? "Till",
         detail: shortRef(entry.sessionNumber),
       }));
+    controls.tillOpeners = opener ? [{
+      id: opener.id,
+      label: controls.employees?.find((entry) => entry.id === opener.id)?.label || "Signed-in employee",
+    }] : [];
+    controls.tillOpenerShifts = openerShifts.map((entry) => ({
+      id: entry.id,
+      label: shortRef(entry.shiftNumber),
+      detail: humanStatus(entry.status),
+    }));
     controls.shifts = shifts
       .filter((entry) => ["clocked_in", "on_break"].includes(entry.status))
       .map((entry) => ({

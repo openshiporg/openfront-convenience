@@ -63,6 +63,8 @@ export async function PosPage({
   const projection = state.projection;
   const controls = projection?.controls ?? {};
   const closeActorId = projection ? await registerCloseActorId() : "";
+  const tillOpener = controls.tillOpeners?.[0];
+  const tillShifts = controls.tillOpenerShifts ?? [];
   const recentCartOptions = controls.carts ?? [];
   const searchedCartOptions = state.posCartSearch
     ? (controls.posCartLookup ?? []).filter(
@@ -489,33 +491,42 @@ export async function PosPage({
                   </ActionPanel>
                   ) : null}
                   <ActionPanel title="Open till">
-                    <FormGrid action={openRegisterAction} submit="Open register">
-                      <HiddenScope projection={projection} returnPath={path} />
-                      <SelectField
-                        label="Register"
-                        name="registerId"
-                        options={controls.registers ?? []}
-                      />
-                      <SelectField
-                        label="Employee"
-                        name="employeeId"
-                        options={controls.employees ?? []}
-                      />
-                      <SelectField
-                        label="Open shift"
-                        name="shiftId"
-                        options={controls.shifts ?? []}
-                        required={false}
-                      />
-                      <TextField
-                        label="Opening cash (cents)"
-                        name="openingCashCents"
-                        type="number"
-                        min="0"
-                        step="1"
-                        required
-                      />
-                    </FormGrid>
+                    {tillOpener ? (
+                      <FormGrid action={openRegisterAction} submit="Open register">
+                        <HiddenScope projection={projection} returnPath={path} />
+                        <SelectField
+                          label="Register"
+                          name="registerId"
+                          options={controls.registers ?? []}
+                        />
+                        <input type="hidden" name="employeeId" value={tillOpener.id} />
+                        <p className="text-sm">Cashier: {tillOpener.label}</p>
+                        <label className="grid gap-1 text-sm">
+                          Your open shift (optional)
+                          <select
+                            key={JSON.stringify([tillOpener.id, tillShifts.map((shift) => shift.id)])}
+                            name="shiftId"
+                            className="h-10 rounded-md border border-input bg-background px-3"
+                            defaultValue={tillShifts.length === 1 ? tillShifts[0].id : ""}
+                          >
+                            <option value="">No linked shift</option>
+                            {tillShifts.map((shift) => (
+                              <option key={shift.id} value={shift.id}>{shift.label} · {shift.detail}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <TextField
+                          label="Opening cash (cents)"
+                          name="openingCashCents"
+                          type="number"
+                          min="0"
+                          step="1"
+                          required
+                        />
+                      </FormGrid>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">You can’t open a till at this store.</p>
+                    )}
                   </ActionPanel>
                   <ActionPanel title="Paid in, paid out, safe drop">
                     <FormGrid action={recordCashAction} submit="Post movement">
