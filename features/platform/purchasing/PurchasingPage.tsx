@@ -82,6 +82,11 @@ export async function PurchasingPage({
     </>
   );
   const vendors = controls.vendors ?? [];
+  // Only a search that ran and came back empty is "no match": a failed read has its own alert, and no search says nothing.
+  const noMatch = (search: string | null, options: unknown[] | undefined, text: string) => (search && options?.length === 0 ? text : false);
+  // A lookup reloads the page, so the panel it sits in opens again with its answer.
+  const orderLookup = Boolean(state.purchaseOrderSearch || state.vendorSearch || state.vendorItemSearch);
+  const vendorLookup = Boolean(state.vendorSearch || state.variantSearch || state.vendorItemSearch);
   return (
     <PlatformPage
       title="Purchasing"
@@ -127,7 +132,7 @@ export async function PurchasingPage({
                       </Tr>
                     ))}
                   </TableSection>
-                  <FormDisclosure summary="Create or move a purchase order" defaultOpen={!orders.length}>
+                  <FormDisclosure summary="Create or move a purchase order" defaultOpen={!orders.length || orderLookup}>
                   {!vendors.length && !state.vendorSearch ? (
                     <Prerequisite text="No vendors yet" href={`/dashboard/platform/vendors${q}`} link="Vendors" />
                   ) : null}
@@ -160,7 +165,7 @@ export async function PurchasingPage({
                       placeholder="Supplier SKU"
                       defaultValue={state.vendorItemSearch}
                       submit="Find"
-                      empty={false}
+                      empty={noMatch(state.vendorItemSearch, controls.vendorItems, "No vendor item with that SKU")}
                     />
                   </div>
                   <PanelGrid>
@@ -363,7 +368,7 @@ export async function PurchasingPage({
                       </Tr>
                     ))}
                   </TableSection>
-                  <FormDisclosure summary="Add a vendor or map an item" defaultOpen={!vendors.length && !state.vendorSearch}>
+                  <FormDisclosure summary="Add a vendor or map an item" defaultOpen={!vendors.length || vendorLookup}>
                   <div className="grid min-w-0 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
                     <LookupForm
                       action={path}
@@ -383,7 +388,7 @@ export async function PurchasingPage({
                       placeholder="Name or SKU"
                       defaultValue={state.variantSearch}
                       submit="Find"
-                      empty={false}
+                      empty={noMatch(state.variantSearch, controls.productVariants, "No matching item")}
                     />
                     <LookupForm
                       action={path}
@@ -393,7 +398,7 @@ export async function PurchasingPage({
                       placeholder="Supplier SKU"
                       defaultValue={state.vendorItemSearch}
                       submit="Find"
-                      empty={false}
+                      empty={noMatch(state.vendorItemSearch, controls.vendorItems, "No vendor item with that SKU")}
                     />
                   </div>
                   <PanelGrid>
