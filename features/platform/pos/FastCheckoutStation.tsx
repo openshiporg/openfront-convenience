@@ -241,7 +241,7 @@ export function FastCheckoutStation({
       };
     }
     startTransition(async () => {
-      const result = await fastLoadPosCart({ businessId, storeId, cartId });
+      const result = await loadBasket(cartId);
       if (!current) return;
       setSummary(result.cart);
       setMessage(result.message);
@@ -249,6 +249,8 @@ export function FastCheckoutStation({
     return () => {
       current = false;
     };
+    // loadBasket only reads the scope listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [businessId, cartId, storeId]);
 
   const selectedCart = useMemo(
@@ -258,6 +260,15 @@ export function FastCheckoutStation({
   const selectedVariantId = variants.some((option) => option.id === variantId)
     ? variantId
     : (variants[0]?.id ?? "");
+
+  // Server calls reject when the connection drops. A rejection left in a transition replaces the
+  // whole dashboard with an error page, so every read and check here ends in an answer.
+  const loadBasket = (id: string): Promise<FastPosResult> =>
+    fastLoadPosCart({ businessId, storeId, cartId: id }).catch(() => ({
+      ok: false,
+      message: "Basket could not be loaded. Check the connection.",
+      cart: null,
+    }));
 
   const focusScanner = () =>
     requestAnimationFrame(() => scanRef.current?.focus());
@@ -314,18 +325,15 @@ export function FastCheckoutStation({
       const cart =
         result?.cart ??
         (committed && outcome?.id
-          ? (
-              await fastLoadPosCart({
-                businessId,
-                storeId,
-                cartId: outcome.id,
-              })
-            ).cart
+          ? (await loadBasket(outcome.id)).cart
           : null);
       // The last sale's change and receipt stay on screen until the next item is scanned.
       if (cart) {
         applyCartSummary(cart);
         setCartId(cart.id);
+      } else if (outcome?.id) {
+        // Started, but not readable yet: stay on it so it can be refreshed.
+        setCartId(outcome.id);
       }
       setMessage(
         result?.message ||
@@ -337,15 +345,11 @@ export function FastCheckoutStation({
       const cart =
         result?.cart ??
         (committed
-          ? (
-              await fastLoadPosCart({
-                businessId,
-                storeId,
-                cartId: intent.cartId,
-              })
-            ).cart
+          ? (await loadBasket(intent.cartId)).cart
           : null);
       if (cart) applyCartSummary(cart);
+      // The basket changed and its new total is unknown: never leave the old one payable.
+      else setSummary(null);
       setSaleId(null);
       setChangeDue(null);
       setScan("");
@@ -384,7 +388,13 @@ export function FastCheckoutStation({
       storeId,
       scope: outcomeScope(intent.scope),
       idempotencyKey: intent.idempotencyKey,
-    });
+    }).catch((): FastPosOperationOutcome => ({
+      state: "unknown",
+      retryable: false,
+      id: null,
+      status: null,
+      reference: null,
+    }));
 
   const runIntent = (intent: PendingPosIntent) => {
     startTransition(async () => {
@@ -514,7 +524,7 @@ export function FastCheckoutStation({
   const refreshSelectedCart = () => {
     if (!cartId) return;
     startTransition(async () => {
-      const result = await fastLoadPosCart({ businessId, storeId, cartId });
+      const result = await loadBasket(cartId);
       setSummary(result.cart);
       if (result.cart) applyCartSummary(result.cart);
       setMessage(result.message);
@@ -569,7 +579,7 @@ export function FastCheckoutStation({
         employeeId: cashierId,
         age: birthAge,
         idempotencyKey: operationKey("id-check"),
-      });
+      }).catch(() => ({ ok: false, passed: false, message: "ID check was not confirmed. Try again." }));
       setAgeNoteFor({ cartId, text: result.message });
       if (result.ok) {
         setAgeChecked({ basket: signature, passed: result.passed });
@@ -589,9 +599,11 @@ export function FastCheckoutStation({
         cartId: cancelled,
         reason: `ID check: under ${minimumAge}`,
         idempotencyKey: operationKey("cancel"),
-      });
-      setMessage(result.message);
-      if (!result.ok) return;
+      }).catch(() => ({ ok: false, message: "Cancel was not confirmed. Try again." }));
+      // An earlier try may have cancelled it without its answer arriving.
+      const cancelledBefore = !result.ok && (await loadBasket(cancelled)).cart?.status === "voided";
+      setMessage(cancelledBefore ? "Basket cancelled" : result.message);
+      if (!result.ok && !cancelledBefore) return;
       setCarts((current) => current.filter((cart) => cart.id !== cancelled));
       setSummary(null);
       setCartId("");
@@ -618,6 +630,7 @@ export function FastCheckoutStation({
     }
   };
   const lineCount = summary?.lineCount ?? 0;
+  const basketUnread = Boolean(cartId) && (summary?.id === cartId ? !summary.linesLoaded : !pending);
   const basketState: { tone: DotTone; label: string } = pendingIntent
     ? { tone: "warn", label: "Awaiting confirmation" }
     : cartId
@@ -802,7 +815,7 @@ export function FastCheckoutStation({
             {summary?.lineCount === 0 ? (
               <p className="py-3 font-sans text-xs text-muted-foreground">No items</p>
             ) : null}
-            {summary && !summary.linesLoaded ? (
+            {basketUnread ? (
               <div className="space-y-2 py-3 font-sans">
                 <p className="flex items-baseline gap-2 text-xs text-amber-700 dark:text-amber-300">
                   <Dot tone="warn" />
